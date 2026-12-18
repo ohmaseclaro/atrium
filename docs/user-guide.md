@@ -13,7 +13,7 @@ This guide matches the **current** open-source monorepo. If you are installing A
 Use the [npm quick start](./quick-start.md) to install the public packages, run `npx atrium-worker`, mount `@atriumjs/express`, render `@atriumjs/react`, and export a session snapshot.
 
 ```bash
-npm install express @atriumjs/express @atriumjs/react @atriumjs/worker
+npm install express@4 @atriumjs/express @atriumjs/react @atriumjs/worker
 npm install react react-dom
 npx playwright install chromium
 ```
@@ -52,7 +52,7 @@ Package-specific READMEs: [`docs/README.md`](./README.md).
 
 ## 3. Embed the API (`@atriumjs/express`)
 
-1. Install: `npm install express @atriumjs/express` (or `pnpm add express @atriumjs/express`).
+1. Install: `npm install express@4 @atriumjs/express` (or `pnpm add express@4 @atriumjs/express`).
 2. Call **`atrium(config)`** with `authorize`, `policies`, **`workerDialBase`**, **`workerSharedSecret`**, and the required config fields shown below.
 3. Mount **`router`** on your Express app (e.g. `app.use("/atrium", router)`).
 4. On your **`http.Server`**, handle **`upgrade`** and delegate matching paths to **`handleViewerUpgrade`**.

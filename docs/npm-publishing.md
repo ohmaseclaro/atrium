@@ -115,7 +115,7 @@ npm view @atriumjs/cli version
 Create a clean scratch app and install the intended production pieces:
 
 ```bash
-pnpm add express @atriumjs/express @atriumjs/react @atriumjs/worker
+pnpm add express@4 @atriumjs/express @atriumjs/react @atriumjs/worker
 pnpm exec playwright install chromium
 ```
 

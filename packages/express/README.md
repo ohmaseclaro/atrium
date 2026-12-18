@@ -7,12 +7,12 @@ Express **middleware** for Atrium: **session HTTP API**, **viewer WebSocket rela
 ## Install
 
 ```bash
-npm install express @atriumjs/express
+npm install express@4 @atriumjs/express
 ```
 
 `express` is a peer dependency because Atrium mounts into your existing Express app.
 
-With pnpm: `pnpm add express @atriumjs/express`.
+With pnpm: `pnpm add express@4 @atriumjs/express`.
 
 Full app walkthrough: [npm quick start](../../docs/quick-start.md).
 

@@ -157,7 +157,7 @@ pnpm demo
 npm:
 
 ```bash
-npm install express @atriumjs/express @atriumjs/react @atriumjs/worker
+npm install express@4 @atriumjs/express @atriumjs/react @atriumjs/worker
 npm install react react-dom
 npx playwright install chromium
 ```

@@ -7,7 +7,7 @@ Use Atrium when your app needs a real Chromium session that can be streamed into
 For an Express host with a React viewer:
 
 ```bash
-npm install express @atriumjs/express @atriumjs/react @atriumjs/worker
+npm install express@4 @atriumjs/express @atriumjs/react @atriumjs/worker
 npm install react react-dom
 npx playwright install chromium
 ```
@@ -15,7 +15,7 @@ npx playwright install chromium
 With pnpm:
 
 ```bash
-pnpm add express @atriumjs/express @atriumjs/react @atriumjs/worker react react-dom
+pnpm add express@4 @atriumjs/express @atriumjs/react @atriumjs/worker react react-dom
 pnpm exec playwright install chromium
 ```
 
