@@ -439,10 +439,14 @@ export function App(): JSX.Element {
                 connectingOverlay="none" // demo owns the loading state via onStatusChange
                 onStatusChange={setBrowserStatus}
                 onExitFullScreen={() => void leaveFlow()}
-                onTerminated={() => {
+                onTerminated={(reason) => {
                   // In "done" phase we already freed the session; the "bye" WS
                   // message is expected — don't tear down the confirmation screen.
-                  if (phaseRef.current !== "done") void leaveFlow();
+                  if (phaseRef.current === "done") return;
+                  if (reason === "error") {
+                    setError("The remote browser failed to start. Please try again.");
+                  }
+                  void leaveFlow({ preserveError: reason === "error" });
                 }}
                 style={{ flex: 1, minHeight: 0 }}
               />
