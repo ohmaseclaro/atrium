@@ -595,12 +595,14 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         // Per axis: a horizontal page is `dispW`, a vertical page is `dispH`.
         const unitX = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? dispW : 1;
         const unitY = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? dispH : 1;
+        const at = clientToViewport(ev.clientX, ev.clientY);
         sendWs(ws, {
           t: "input",
           kind: "wheel",
           payload: {
             deltaX: ev.deltaX * unitX * sx,
             deltaY: ev.deltaY * unitY * sy,
+            ...(at ? { x: at.x, y: at.y } : {}),
           },
         });
       };

@@ -327,6 +327,10 @@ async function dispatchClientInput(live: LiveSession, msg: ClientMessage): Promi
     const deltaY = Number(p.deltaY ?? 0);
     const deltaX = Number(p.deltaX ?? 0);
     if (!Number.isFinite(deltaY) && !Number.isFinite(deltaX)) return;
+    // Wheel scrolls whatever is under the pointer, so put it where the viewer scrolled.
+    const x = Number(p.x);
+    const y = Number(p.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) await page.mouse.move(x, y);
     await page.mouse.wheel(deltaX || 0, deltaY || 0);
     return;
   }

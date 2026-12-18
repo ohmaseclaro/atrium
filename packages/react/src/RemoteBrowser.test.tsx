@@ -259,6 +259,33 @@ describe("RemoteBrowser", () => {
     );
   });
 
+  it("sends the wheel position so the remote scrolls the element under the pointer", async () => {
+    const { container } = render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        interactive
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const canvas = container.querySelector("canvas")!;
+    canvas.width = 800;
+    canvas.height = 600;
+    canvas.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300 }) as DOMRect;
+    await act(async () => {
+      FakeWebSocket.last!.emitMessage({ t: "control", holder: "human", reason: "api" });
+    });
+    await waitFor(() => {
+      fireEvent.wheel(canvas, { clientX: 300, clientY: 75, deltaY: 10 });
+      const wheel = FakeWebSocket.last!.sent.map(
+        (m) => JSON.parse(m) as { kind?: string; payload?: Record<string, number> },
+      ).find((m) => m.kind === "wheel");
+      expect(wheel?.payload).toMatchObject({ x: 600, y: 150 });
+    });
+  });
+
   it("renders an animated loading bar on { t: 'loading', loading: true }", async () => {
     const { container } = render(
       <RemoteBrowser
