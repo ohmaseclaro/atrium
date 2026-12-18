@@ -11,6 +11,17 @@ export type AtriumDemoApp = {
   handleViewerUpgrade: (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
 };
 
+export const demoPolicies = {
+  sessionTtlMs: 30 * 60_000,
+  // Long enough for someone to present without touching the remote browser. Tab close
+  // and Cancel free the session right away; this only catches abandoned sessions.
+  idleTtlMs: 10 * 60_000,
+  // Per-IP budget: one user should never need more than 2 concurrent sessions.
+  maxConcurrentSessionsPerTenant: 2,
+  urlAllowlist: ["*"],
+  defaultViewport: { w: 1280, h: 800 },
+};
+
 export function createAtriumDemoApp(): AtriumDemoApp {
   const app = express();
   // One hop (nginx / Cloudflare) sets X-Forwarded-Proto — without this, req.protocol
@@ -36,17 +47,7 @@ export function createAtriumDemoApp(): AtriumDemoApp {
     ...(process.env.ATRIUM_WORKER_TLS_INSECURE === "1"
       ? { workerTls: { rejectUnauthorized: false } }
       : {}),
-    policies: {
-      sessionTtlMs: 15 * 60_000,
-      // Aggressively evict idle sessions so stale browsers don't occupy slots.
-      // The demo flow frees the session explicitly on success; this is the safety
-      // net for abandonment (tab close, navigation away without clicking Close).
-      idleTtlMs: 2 * 60_000,
-      // Per-IP budget: one user should never need more than 2 concurrent sessions.
-      maxConcurrentSessionsPerTenant: 2,
-      urlAllowlist: ["*"],
-      defaultViewport: { w: 1280, h: 800 },
-    },
+    policies: demoPolicies,
     workerDialBase,
     workerSharedSecret,
     mountPath: "/atrium",

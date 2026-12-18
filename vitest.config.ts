@@ -8,6 +8,7 @@ export default defineConfig({
       "packages/express",
       "packages/worker",
       "packages/react",
+      "packages/demo",
     ],
   },
 });
