@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Atrium — open-source remote browser for OAuth, MFA &amp; captcha handoff</title>
+    <title>Atrium: open-source remote browser for OAuth, MFA &amp; captcha handoff</title>
     <meta
       name="description"
       content="Open-source toolkit for embeddable remote browser sessions: hand control to a human, then snapshot cookies and Playwright storage state."
@@ -19,7 +19,7 @@
     <meta property="og:url" content="https://atriumjs.dev" />
     <meta
       property="og:title"
-      content="Atrium — open-source remote browser for OAuth, MFA &amp; captcha handoff"
+      content="Atrium: open-source remote browser for OAuth, MFA &amp; captcha handoff"
     />
     <meta
       property="og:description"
@@ -31,7 +31,7 @@
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://atriumjs.dev" />
-    <meta name="twitter:title" content="Atrium — open-source remote browser" />
+    <meta name="twitter:title" content="Atrium: open-source remote browser" />
     <meta
       name="twitter:description"
       content="Stream a real Chromium session into your React app. Hand control to a human. Resume automation."
@@ -42,6 +42,7 @@
       :root {
         --bg: #0b0d12;
         --surface: #11151c;
+        --surface-raised: #151b24;
         --border: #1e2530;
         --text: #f9fafb;
         --muted: #94a3b8;
@@ -49,227 +50,583 @@
         --accent: #22d3ee;
         --accent-dim: #0891b2;
         --code-bg: #08090d;
-        --link: #67e8f9;
-        --radius: 10px;
-        --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-        --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+        --radius: 12px;
+        --font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --display: ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+        --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
       }
+
       * {
         box-sizing: border-box;
       }
+
       html {
         scroll-behavior: smooth;
       }
+
       body {
         margin: 0;
-        font-family: var(--font);
+        min-width: 0;
         background: var(--bg);
         color: var(--text);
+        font-family: var(--font);
+        font-size: 1rem;
         line-height: 1.65;
-        font-size: 17px;
+        text-rendering: optimizeLegibility;
       }
+
+      img,
+      svg {
+        display: block;
+        max-width: 100%;
+      }
+
       a {
-        color: var(--link);
-        text-decoration: none;
+        color: var(--muted-2);
+        text-decoration-color: color-mix(in oklch, var(--accent) 60%, transparent);
+        text-underline-offset: 0.2em;
       }
+
       a:hover {
-        text-decoration: underline;
+        color: var(--text);
+        text-decoration-color: var(--accent);
       }
-      .wrap {
-        max-width: 880px;
-        margin: 0 auto;
-        padding: 0 1.25rem 4rem;
+
+      a:focus-visible {
+        border-radius: 4px;
+        outline: 3px solid var(--accent);
+        outline-offset: 4px;
       }
+
+      .skip-link {
+        position: fixed;
+        top: 0.75rem;
+        left: 0.75rem;
+        z-index: 100;
+        padding: 0.65rem 0.85rem;
+        background: var(--accent);
+        color: var(--code-bg);
+        font-weight: 800;
+        transform: translateY(-160%);
+      }
+
+      .skip-link:focus {
+        transform: translateY(0);
+      }
+
+      .shell {
+        width: min(100% - 2rem, 70rem);
+        margin-inline: auto;
+      }
+
       header {
         position: sticky;
         top: 0;
         z-index: 20;
-        background: rgba(12, 16, 23, 0.92);
-        backdrop-filter: blur(10px);
         border-bottom: 1px solid var(--border);
+        background: color-mix(in oklch, var(--bg) 92%, transparent);
+        backdrop-filter: blur(12px);
       }
-      header .inner {
-        max-width: 880px;
-        margin: 0 auto;
-        padding: 0.85rem 1.25rem;
+
+      .header-inner {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 0.75rem;
+        gap: 0.35rem 1rem;
+        min-height: 4rem;
+        padding-block: 0.5rem;
       }
+
       .brand {
         display: inline-flex;
         align-items: center;
-        gap: 0.5rem;
-        font-weight: 700;
-        letter-spacing: -0.02em;
+        min-height: 44px;
+        gap: 0.55rem;
         color: var(--text);
-        font-size: 1.15rem;
+        font-size: 1.05rem;
+        font-weight: 750;
+        letter-spacing: -0.02em;
+        text-decoration: none;
       }
+
       .brand svg {
-        display: block;
-        height: 1.4rem;
-        width: auto;
+        width: 1.55rem;
+        height: 1.55rem;
       }
-      .brand-text {
-        white-space: nowrap;
-      }
+
       .brand-dot {
         color: var(--accent);
       }
+
       nav {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.65rem 1rem;
-        font-size: 0.9rem;
+        display: grid;
+        grid-template-columns: repeat(4, auto);
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        font-size: 0.78rem;
       }
+
       nav a {
-        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        color: var(--muted-2);
+        text-decoration: none;
+        white-space: nowrap;
       }
+
       nav a:hover {
-        color: var(--accent);
+        color: var(--text);
       }
+
+      main {
+        padding-bottom: 4rem;
+      }
+
+      section,
       .hero {
-        padding: 3.2rem 0 2.5rem;
+        scroll-margin-top: 7rem;
       }
-      .hero h1 {
-        font-size: clamp(1.85rem, 4.5vw, 2.45rem);
-        line-height: 1.2;
-        margin: 0 0 1rem;
-        letter-spacing: -0.03em;
+
+      .hero {
+        display: grid;
+        gap: 2rem;
+        padding-block: clamp(2.8rem, 8vw, 6rem) clamp(3.5rem, 8vw, 6.5rem);
       }
-      .hero p.lead {
-        color: var(--muted);
-        font-size: 1.1rem;
-        max-width: 38rem;
-        margin: 0 0 1.5rem;
+
+      .hero-copy {
+        min-width: 0;
       }
+
+      .eyebrow {
+        margin: 0 0 0.8rem;
+        color: var(--accent);
+        font-family: var(--mono);
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      h1,
+      h2 {
+        font-family: var(--display);
+        font-weight: 600;
+        text-wrap: balance;
+      }
+
+      h1 {
+        max-width: 13ch;
+        margin: 0;
+        font-size: clamp(2.45rem, 11vw, 4.8rem);
+        line-height: 0.98;
+        letter-spacing: -0.045em;
+      }
+
+      .lead {
+        max-width: 42rem;
+        margin: 1.25rem 0 0;
+        color: var(--muted-2);
+        font-size: clamp(1.05rem, 2.5vw, 1.22rem);
+        line-height: 1.55;
+      }
+
       .cta-row {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.65rem;
+        align-items: center;
+        gap: 0.7rem;
+        margin-top: 1.65rem;
       }
-      .btn {
+
+      .button {
         display: inline-flex;
         align-items: center;
-        gap: 0.35rem;
-        padding: 0.55rem 1rem;
-        border-radius: var(--radius);
-        font-weight: 600;
-        font-size: 0.95rem;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0.7rem 1rem;
         border: 1px solid var(--border);
+        border-radius: 8px;
         background: var(--surface);
         color: var(--text);
-      }
-      .btn.primary {
-        background: linear-gradient(135deg, var(--accent-dim), var(--accent));
-        border-color: transparent;
-        color: #04120f;
-      }
-      .btn:hover {
-        filter: brightness(1.08);
+        font-size: 0.94rem;
+        font-weight: 750;
+        line-height: 1.2;
+        text-align: center;
         text-decoration: none;
       }
-      section {
-        margin-top: 2.75rem;
-        padding-top: 0.5rem;
+
+      .button:hover {
+        border-color: var(--muted);
+        background: var(--surface-raised);
+        color: var(--text);
+        text-decoration: none;
       }
-      section > h2 {
-        font-size: 1.35rem;
-        margin: 0 0 1rem;
-        padding-bottom: 0.5rem;
-        border-bottom: 1px solid var(--border);
-        letter-spacing: -0.02em;
+
+      .button-primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--code-bg);
       }
-      h3 {
-        font-size: 1.05rem;
-        margin: 1.5rem 0 0.5rem;
-        color: var(--muted);
-        font-weight: 600;
+
+      .button-primary:hover {
+        border-color: var(--accent);
+        background: color-mix(in oklch, var(--accent) 88%, white);
+        color: var(--code-bg);
       }
-      .card {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 1.1rem 1.25rem;
-        margin: 0.75rem 0;
+
+      .text-link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding-inline: 0.3rem;
+        font-size: 0.94rem;
+        font-weight: 700;
       }
-      .grid {
-        display: grid;
-        gap: 0.75rem;
-      }
-      @media (min-width: 560px) {
-        .grid.two {
-          grid-template-columns: 1fr 1fr;
-        }
-      }
-      .pkg {
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 0.85rem 1rem;
-        background: var(--code-bg);
-      }
-      .pkg strong {
-        display: block;
-        font-family: var(--mono);
-        font-size: 0.88rem;
-        color: var(--accent);
-        margin-bottom: 0.25rem;
-      }
-      .pkg p {
+
+      .hero-visual {
+        align-self: center;
+        min-width: 0;
         margin: 0;
-        font-size: 0.88rem;
+      }
+
+      .hero-visual picture {
+        display: block;
+        overflow: hidden;
+        border: 1px solid color-mix(in oklch, var(--accent) 28%, var(--border));
+        border-radius: var(--radius);
+        background: var(--surface);
+        box-shadow: 0 1.5rem 5rem color-mix(in oklch, var(--accent) 12%, transparent);
+      }
+
+      .hero-visual img {
+        width: 100%;
+        height: auto;
+      }
+
+      .hero-visual figcaption {
+        margin-top: 0.75rem;
         color: var(--muted);
+        font-size: 0.82rem;
       }
-      pre,
-      code {
-        font-family: var(--mono);
-      }
-      pre {
-        margin: 0.75rem 0;
-        padding: 1rem 1.1rem;
-        background: var(--code-bg);
+
+      .demo-note {
+        display: grid;
+        gap: 0.8rem;
+        margin: 0;
+        padding: 1.2rem;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        overflow-x: auto;
-        font-size: 0.82rem;
-        line-height: 1.5;
+        background: var(--surface);
       }
-      ul.ref {
-        margin: 0.5rem 0 0;
-        padding-left: 1.2rem;
+
+      .demo-note strong {
+        color: var(--text);
+      }
+
+      .demo-note p {
+        margin: 0;
+        color: var(--muted-2);
+      }
+
+      section {
+        padding-block: clamp(3.75rem, 9vw, 6.5rem);
+        border-top: 1px solid var(--border);
+      }
+
+      .section-heading {
+        display: grid;
+        gap: 0.65rem;
+        max-width: 44rem;
+        margin-bottom: 1.8rem;
+      }
+
+      h2 {
+        margin: 0;
+        font-size: clamp(2rem, 7vw, 3.15rem);
+        line-height: 1.05;
+        letter-spacing: -0.035em;
+      }
+
+      .section-heading p {
+        margin: 0;
         color: var(--muted);
-        font-size: 0.95rem;
+        font-size: 1.02rem;
       }
-      ul.ref li {
-        margin: 0.35rem 0;
+
+      h3 {
+        margin: 0;
+        color: var(--text);
+        font-size: 1.02rem;
+        line-height: 1.35;
       }
-      footer {
-        margin-top: 3.5rem;
-        padding-top: 1.5rem;
+
+      .steps,
+      .components {
+        display: grid;
+        gap: 0.8rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .step,
+      .component {
+        min-width: 0;
+        padding: 1.2rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+      }
+
+      .step-number {
+        display: grid;
+        place-items: center;
+        width: 2rem;
+        height: 2rem;
+        margin-bottom: 1rem;
+        border: 1px solid var(--border);
+        border-radius: 50%;
+        color: var(--muted-2);
+        font-family: var(--mono);
+        font-size: 0.8rem;
+        font-weight: 700;
+      }
+
+      .step p,
+      .component p {
+        margin: 0.5rem 0 0;
+        color: var(--muted);
+        font-size: 0.94rem;
+      }
+
+      .component h3 a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        color: var(--text);
+        overflow-wrap: anywhere;
+      }
+
+      .component code,
+      .package-links code {
+        font-size: 0.88em;
+      }
+
+      .package-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem 1.25rem;
+        margin: 1rem 0 0;
+        padding: 1rem 0 0;
         border-top: 1px solid var(--border);
         color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .package-links a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+      }
+
+      .security-note {
+        margin-top: 1rem;
+        padding-left: 1rem;
+        border-left: 2px solid var(--accent-dim);
+        color: var(--muted-2);
+        font-size: 0.94rem;
+      }
+
+      .security-note strong {
+        color: var(--text);
+      }
+
+      .quick-start h3,
+      .deployment h3 {
+        margin-top: 1.6rem;
+      }
+
+      code,
+      pre {
+        font-family: var(--mono);
+      }
+
+      :not(pre) > code {
+        overflow-wrap: anywhere;
+        color: var(--muted-2);
+      }
+
+      pre {
+        max-width: 100%;
+        margin: 0.75rem 0 0;
+        padding: 1rem;
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--code-bg);
+        color: var(--muted-2);
+        font-size: 0.8rem;
+        line-height: 1.55;
+        scrollbar-color: var(--muted) var(--code-bg);
+      }
+
+      pre code {
+        white-space: pre;
+      }
+
+      .quick-start-copy {
+        margin: 0.75rem 0 0;
+        color: var(--muted);
+        font-size: 0.94rem;
+      }
+
+      .section-heading a,
+      .quick-start-copy a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        vertical-align: middle;
+      }
+
+      .deploy-list {
+        display: grid;
+        gap: 0;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        counter-reset: deploy;
+      }
+
+      .deploy-list li {
+        position: relative;
+        padding: 1.2rem 0 1.2rem 3.1rem;
+        border-top: 1px solid var(--border);
+        counter-increment: deploy;
+      }
+
+      .deploy-list li::before {
+        position: absolute;
+        top: 1.2rem;
+        left: 0;
+        content: "0" counter(deploy);
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+
+      .deploy-list p {
+        margin: 0.35rem 0 0;
+        color: var(--muted);
+      }
+
+      .doc-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 1.25rem;
+        margin-top: 1rem;
+      }
+
+      .doc-links a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-weight: 700;
+      }
+
+      footer {
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+      }
+
+      .footer-inner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem 1.5rem;
+        padding-block: 1.5rem 2rem;
         font-size: 0.88rem;
       }
-      .pill {
-        display: inline-block;
-        font-size: 0.72rem;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        padding: 0.2rem 0.45rem;
-        border-radius: 4px;
-        background: var(--surface);
-        border: 1px solid var(--border);
-        color: var(--muted);
-        margin-right: 0.35rem;
+
+      .footer-inner p {
+        margin: 0;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem 1rem;
+      }
+
+      .footer-links a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+      }
+
+      @media (min-width: 40rem) {
+        .shell {
+          width: min(100% - 3rem, 70rem);
+        }
+
+        .header-inner {
+          flex-wrap: nowrap;
+        }
+
+        nav {
+          display: flex;
+          justify-content: flex-end;
+          width: auto;
+          gap: 1.25rem;
+          font-size: 0.88rem;
+        }
+
+        .steps,
+        .components {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+
+      @media (min-width: 52rem) {
+        .hero {
+          grid-template-columns: minmax(0, 1.05fr) minmax(20rem, 0.95fr);
+          align-items: center;
+        }
+
+        .hero-copy {
+          grid-column: 1;
+        }
+
+        .hero-visual {
+          grid-column: 2;
+          grid-row: 1;
+        }
+
+        .demo-note {
+          grid-template-columns: 10rem 1fr;
+          align-items: start;
+          padding: 1.35rem 1.5rem;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
       }
     </style>
   </head>
   <body>
-    <header>
-      <div class="inner">
-        <a class="brand" href="/" aria-label="Atrium home"
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header data-od-id="site-header">
+      <div class="shell header-inner">
+        <a class="brand" href="/" aria-label="Atrium home" data-od-id="brand-link"
           ><svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
             <path
               d="M12 56 V32 C12 20.954 20.954 12 32 12 C43.046 12 52 20.954 52 32 V56"
@@ -288,130 +645,186 @@
               stroke-width="6"
               stroke-linecap="round"
             /></svg
-          ><span class="brand-text">Atrium<span class="brand-dot">.</span></span></a
+          ><span>Atrium<span class="brand-dot">.</span></span></a
         >
-        <nav>
-          <a href="#packages">npm</a>
+        <nav aria-label="Primary navigation" data-od-id="primary-navigation">
+          <a href="https://demo.atriumjs.dev">Demo</a>
+          <a href="#how">How it works</a>
           <a href="#start">Quick start</a>
-          <a href="#deploy">Deploy</a>
-          <a href="https://demo.atriumjs.dev">Live demo</a>
           <a href="https://github.com/ohmaseclaro/atrium">GitHub</a>
         </nav>
       </div>
     </header>
 
-    <div class="wrap">
-      <div class="hero">
-        <picture>
-          <source type="image/webp" srcset="/img/landing-hero.webp" />
-          <img
-            src="/img/landing-hero.jpg"
-            alt=""
-            aria-hidden="true"
-            width="1920"
-            height="1072"
-            decoding="async"
-            fetchpriority="high"
-            style="
-              display: block;
-              width: 100%;
-              height: auto;
-              border-radius: 14px;
-              margin-bottom: 1.75rem;
-              border: 1px solid var(--border);
-            "
-          />
-        </picture>
-        <span class="pill">Open source</span>
-        <span class="pill">MIT</span>
-        <span class="pill">Playwright</span>
-        <h1>Remote Chromium your app can share with a human</h1>
-        <p class="lead">
-          Atrium is a small stack for <strong>human-in-the-loop</strong> flows: OAuth, MFA,
-          captchas, or any step where automation should pause while a person uses a real browser
-          session — then hand control back, export cookies, and capture Playwright
-          <code>storageState</code>.
-        </p>
-        <div class="cta-row">
-          <a class="btn primary" href="https://demo.atriumjs.dev">Try the live demo</a>
-          <a class="btn" href="https://github.com/ohmaseclaro/atrium">Source on GitHub</a>
-          <a class="btn" href="https://www.npmjs.com/org/atriumjs">npm scope @atriumjs</a>
-        </div>
-      </div>
+    <main id="main">
+      <div class="shell">
+        <div class="hero" data-od-id="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">Open-source MIT TypeScript library</p>
+            <h1 data-od-id="hero-heading">Let a person step into your automation’s browser</h1>
+            <p class="lead">
+              Stream a real Chromium into your React app and hand control to a person for logins,
+              MFA, and captchas, then take it back in the same session.
+            </p>
+            <div class="cta-row" data-od-id="hero-actions">
+              <a
+                class="button button-primary"
+                href="https://demo.atriumjs.dev"
+                data-od-id="try-demo-cta"
+                >Try the GitHub sign-in demo</a
+              >
+              <a
+                class="button"
+                href="https://github.com/ohmaseclaro/atrium"
+                data-od-id="github-repo-cta"
+                >View the GitHub repo</a
+              >
+              <a class="text-link" href="https://www.npmjs.com/org/atriumjs" data-od-id="npm-link"
+                >Browse npm</a
+              >
+            </div>
+          </div>
 
-      <section id="what">
-        <h2>What you get</h2>
-        <div class="grid two">
-          <div class="card">
-            <strong>Host API</strong>
-            <p style="margin: 0.35rem 0 0; color: var(--muted); font-size: 0.95rem">
-              Express (and a framework-agnostic core) expose session creation, control transfer,
-              navigation allowlists, cookies, and snapshots over HTTP—your worker dials out;
-              browsers never get raw CDP keys.
+          <figure class="hero-visual" data-od-id="hero-image">
+            <picture>
+              <source type="image/webp" srcset="img/landing-hero.webp" />
+              <img
+                src="img/landing-hero.jpg"
+                alt=""
+                width="1920"
+                height="1072"
+                decoding="async"
+                fetchpriority="high"
+              />
+            </picture>
+            <figcaption>
+              Chromium runs on your server. The person controls only the streamed session.
+            </figcaption>
+          </figure>
+        </div>
+
+        <aside class="demo-note" aria-labelledby="demo-note-title" data-od-id="demo-explainer">
+          <strong id="demo-note-title">What the demo does</strong>
+          <p>
+            You sign in to GitHub inside the streamed browser, including any verification code or
+            2FA. Automation resumes in the same session and shows a read-only card with your avatar,
+            @username, and private repository count. Nothing is written to your account. Starring
+            the repo is optional.
+          </p>
+        </aside>
+
+        <section id="how" aria-labelledby="how-heading" data-od-id="how-it-works">
+          <div class="section-heading">
+            <h2 id="how-heading" data-od-id="how-heading">How it works</h2>
+            <p>
+              One browser session moves between your code and the person who can complete the step.
             </p>
           </div>
-          <div class="card">
-            <strong>Viewer UI</strong>
-            <p style="margin: 0.35rem 0 0; color: var(--muted); font-size: 0.95rem">
-              <code>@atriumjs/react</code> renders the remote canvas with optional chrome, tab
-              strip, and toasts for passkey limitations—embed in your product behind your own auth.
+          <ol class="steps">
+            <li class="step" data-od-id="step-start-session">
+              <span class="step-number" aria-hidden="true">01</span>
+              <h3>Start the session</h3>
+              <p>
+                Your server creates a session and the Atrium worker opens real Chromium with
+                Playwright.
+              </p>
+            </li>
+            <li class="step" data-od-id="step-hand-off">
+              <span class="step-number" aria-hidden="true">02</span>
+              <h3>Hand over control</h3>
+              <p>
+                <code>&lt;RemoteBrowser&gt;</code> streams the live page. The person can click,
+                type, and scroll through a login, MFA, or captcha.
+              </p>
+            </li>
+            <li class="step" data-od-id="step-resume">
+              <span class="step-number" aria-hidden="true">03</span>
+              <h3>Resume your code</h3>
+              <p>
+                Control returns to automation in the same session. Export cookies or Playwright
+                <code>storageState</code> for reuse.
+              </p>
+            </li>
+          </ol>
+        </section>
+
+        <section id="packages" aria-labelledby="packages-heading" data-od-id="what-you-get">
+          <div class="section-heading">
+            <h2 id="packages-heading" data-od-id="packages-heading">What you get</h2>
+            <p>
+              Three main pieces, plus shared packages and a CLI. All are published as version 0.3.0
+              under the <a href="https://www.npmjs.com/org/atriumjs">@atriumjs npm scope</a>.
             </p>
           </div>
-        </div>
-      </section>
+          <div class="components">
+            <article class="component" data-od-id="component-express">
+              <h3>
+                <a href="https://www.npmjs.com/package/@atriumjs/express"
+                  ><code>@atriumjs/express</code></a
+                >
+              </h3>
+              <p>
+                Express middleware for session create and destroy, control hand-off, URL allowlists,
+                cookies, snapshots, and the viewer WebSocket.
+              </p>
+            </article>
+            <article class="component" data-od-id="component-react">
+              <h3>
+                <a href="https://www.npmjs.com/package/@atriumjs/react"
+                  ><code>@atriumjs/react</code></a
+                >
+              </h3>
+              <p>
+                The <code>&lt;RemoteBrowser&gt;</code> component embeds the streamed Chromium page
+                and sends the person’s input back to the session.
+              </p>
+            </article>
+            <article class="component" data-od-id="component-worker">
+              <h3>
+                <a href="https://www.npmjs.com/package/@atriumjs/worker"
+                  ><code>@atriumjs/worker</code></a
+                >
+              </h3>
+              <p>
+                Chromium and Playwright worker, with the <code>atrium-worker</code> binary and a
+                Docker image in the repository.
+              </p>
+            </article>
+          </div>
+          <div class="package-links" aria-label="Additional npm packages">
+            <span>Also included:</span>
+            <a href="https://www.npmjs.com/package/@atriumjs/core"><code>@atriumjs/core</code></a>
+            <a href="https://www.npmjs.com/package/@atriumjs/protocol"
+              ><code>@atriumjs/protocol</code></a
+            >
+            <a href="https://www.npmjs.com/package/@atriumjs/cli"><code>@atriumjs/cli</code></a>
+          </div>
+          <p class="security-note">
+            <strong>Server-side boundaries:</strong> your server dials the worker with a shared
+            secret. The browser viewer gets only a short-lived token, never CDP access or the worker
+            secret. Idle and maximum lifetimes are enforced, and sessions close server-side.
+          </p>
+        </section>
 
-      <section id="packages">
-        <h2>Packages on npm</h2>
-        <p style="color: var(--muted); margin-top: 0">
-          Install only what you need. All packages live under the
-          <a href="https://www.npmjs.com/org/atriumjs">@atriumjs</a> scope.
-        </p>
-        <div class="grid two">
-          <div class="pkg">
-            <strong>@atriumjs/protocol</strong>
-            <p>Shared Zod schemas and wire types.</p>
-            <a href="https://www.npmjs.com/package/@atriumjs/protocol">npm →</a>
+        <section
+          id="start"
+          class="quick-start"
+          aria-labelledby="start-heading"
+          data-od-id="quick-start"
+        >
+          <div class="section-heading">
+            <h2 id="start-heading" data-od-id="start-heading">Quick start</h2>
           </div>
-          <div class="pkg">
-            <strong>@atriumjs/core</strong>
-            <p>Fetch-oriented session dispatch, transports, relay glue.</p>
-            <a href="https://www.npmjs.com/package/@atriumjs/core">npm →</a>
-          </div>
-          <div class="pkg">
-            <strong>@atriumjs/express</strong>
-            <p>Express middleware and viewer WebSocket upgrade wiring.</p>
-            <a href="https://www.npmjs.com/package/@atriumjs/express">npm →</a>
-          </div>
-          <div class="pkg">
-            <strong>@atriumjs/react</strong>
-            <p>Embeddable <code>RemoteBrowser</code> component.</p>
-            <a href="https://www.npmjs.com/package/@atriumjs/react">npm →</a>
-          </div>
-          <div class="pkg">
-            <strong>@atriumjs/worker</strong>
-            <p>Chromium + Playwright worker; <code>atrium-worker</code> binary.</p>
-            <a href="https://www.npmjs.com/package/@atriumjs/worker">npm →</a>
-          </div>
-          <div class="pkg">
-            <strong>@atriumjs/cli</strong>
-            <p>Developer CLI entry (<code>atrium</code>).</p>
-            <a href="https://www.npmjs.com/package/@atriumjs/cli">npm →</a>
-          </div>
-        </div>
-      </section>
-
-      <section id="start">
-        <h2>Quick start</h2>
-        <h3>1. Install</h3>
-        <pre><code>npm install express @atriumjs/express @atriumjs/react @atriumjs/worker
+          <h3>1. Install</h3>
+          <pre><code>npm install express@4 @atriumjs/express @atriumjs/react @atriumjs/worker
 npm install react react-dom
 npx playwright install chromium</code></pre>
 
-        <h3>2. Run the worker</h3>
-        <pre><code>ATRIUM_WORKER_SECRET=replace-me npx atrium-worker</code></pre>
+          <h3>2. Run the worker</h3>
+          <pre><code>ATRIUM_WORKER_SECRET=replace-me npx atrium-worker</code></pre>
 
-        <h3>3. Mount the API (Express)</h3>
-        <pre><code>import express from "express";
+          <h3>3. Mount the API (Express)</h3>
+          <pre><code>import express from "express";
 import { createServer } from "node:http";
 import { atrium } from "@atriumjs/express";
 
@@ -429,153 +842,76 @@ const server = createServer(app);
 server.on("upgrade", handleViewerUpgrade);
 server.listen(3000);</code></pre>
 
-        <h3>4. Create a session and render the viewer</h3>
-        <p style="color: var(--muted); font-size: 0.95rem">
-          <code>POST /atrium/sessions</code> returns <code>sessionId</code>,
-          <code>viewerToken</code>, and transport URLs. Pass them into
-          <code>@atriumjs/react</code>—see the
-          <a href="https://github.com/ohmaseclaro/atrium/blob/main/docs/quick-start.md"
-            >quick start doc</a
-          >
-          and
-          <a href="https://github.com/ohmaseclaro/atrium/blob/main/docs/user-guide.md"
-            >user guide</a
-          >
-          for full detail.
-        </p>
-      </section>
+          <h3>4. Create a session and render the viewer</h3>
+          <p class="quick-start-copy">
+            <code>POST /atrium/sessions</code> returns <code>sessionId</code>,
+            <code>viewerToken</code>, and transport URLs. Pass them into
+            <code>@atriumjs/react</code>. See the
+            <a href="https://github.com/ohmaseclaro/atrium/blob/main/docs/quick-start.md"
+              >quick start guide</a
+            >
+            and
+            <a href="https://github.com/ohmaseclaro/atrium/blob/main/docs/user-guide.md"
+              >user guide</a
+            >
+            for full details.
+          </p>
+        </section>
 
-      <section id="sites">
-        <h2>Public sites</h2>
-        <div class="card">
-          <table style="width: 100%; border-collapse: collapse; font-size: 0.95rem">
-            <tbody>
-              <tr style="border-bottom: 1px solid var(--border)">
-                <td style="padding: 0.5rem 0; font-weight: 600; width: 40%">atriumjs.dev</td>
-                <td style="padding: 0.5rem 0; color: var(--muted)">
-                  This static landing page (nginx <code>root</code>).
-                </td>
-              </tr>
-              <tr>
-                <td style="padding: 0.5rem 0; font-weight: 600">demo.atriumjs.dev</td>
-                <td style="padding: 0.5rem 0; color: var(--muted)">
-                  Full-stack demo app — nginx reverse-proxies to Node on loopback (see deploy docs).
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section id="deploy">
-        <h2>Deployment (same VPS pattern as our other apps)</h2>
-        <p style="color: var(--muted); margin-top: 0">
-          Production uses <strong>Cloudflare</strong> in front, <strong>host nginx</strong> on port
-          80, and <strong>no Docker</strong> for the marketing HTML or the demo Node process by
-          default. The Playwright worker may run in Docker or directly—see
-          <code>docker/worker/Dockerfile</code> in the repo.
-        </p>
-
-        <h3>Split hostnames</h3>
-        <ul class="ref">
-          <li>
-            <strong>atriumjs.dev</strong> — vhost
-            <code>deploy/nginx/atrium-landing-host.conf</code> →
-            <code>root …/deploy/landing</code> (this file).
-          </li>
-          <li>
-            <strong>demo.atriumjs.dev</strong> — vhost
-            <code>deploy/nginx/atrium-demo-host.conf</code> → <code>proxy_pass</code> to
-            <code>127.0.0.1:$PORT</code> (Express + Vite-built static UI + WS upgrades).
-          </li>
-        </ul>
-
-        <h3>Server update script</h3>
-        <p style="color: var(--muted); font-size: 0.95rem">
-          On the VPS, the repo lives under <code>/home/atrium</code> (or
-          <code>$ATRIUM_DEPLOY_DIR</code>). Run:
-        </p>
-        <pre><code>cd /home/atrium &amp;&amp; ./deploy/update-demo.sh</code></pre>
-        <p style="color: var(--muted); font-size: 0.95rem">
-          That script: <code>git fetch</code>/<code>reset</code> →
-          <code>pnpm install --frozen-lockfile</code> → <code>pnpm build</code> →
-          <code>sudo systemctl restart atrium-demo</code> → sync both nginx site files and
-          <code>sudo nginx -t &amp;&amp; systemctl reload nginx</code>. Passwordless sudo is
-          required for those commands only—see <code>deploy/README.md</code>.
-        </p>
-
-        <h3>systemd</h3>
-        <p style="color: var(--muted); font-size: 0.95rem">
-          <code>deploy/atrium-demo.service</code> runs <code>deploy/run-demo.sh</code> from
-          <code>packages/demo</code> with <code>EnvironmentFile=deploy/atrium-demo.env</code> (PORT,
-          worker dial URL, shared secret).
-        </p>
-
-        <h3>GitHub Actions</h3>
-        <p style="color: var(--muted); font-size: 0.95rem">
-          Workflow <code>.github/workflows/deploy-demo.yml</code> runs on pushes to
-          <code>main</code> when demo, libraries, lockfile, or <code>deploy/**</code> change: CI
-          lint/test/build, then SSH (same secrets as our Capitanias deploy: <code>SSH_HOST</code>,
-          <code>SSH_USER</code>, <code>SSH_PRIVATE_KEY</code>) executes the update script and curls
-          <code>/atrium/healthz</code> on loopback.
-        </p>
-
-        <h3>Docker (optional)</h3>
-        <ul class="ref">
-          <li>
-            Worker image: <code>docker/worker/Dockerfile</code> — publish <code>7070</code> (or your
-            dial port) to loopback only.
-          </li>
-          <li>
-            Demo + landing do not require app containers; keep the box aligned with other
-            nginx-terminated projects.
-          </li>
-        </ul>
-
-        <h3>Publish to npm</h3>
-        <p style="color: var(--muted); font-size: 0.95rem">
-          Maintainer checklist:
-          <a href="https://github.com/ohmaseclaro/atrium/blob/main/docs/npm-publishing.md"
-            >docs/npm-publishing.md</a
-          >
-          (<code>pnpm publish:check</code>, ordered <code>pnpm publish</code> for protocol → core →
-          express → …).
-        </p>
-      </section>
-
-      <section id="refs">
-        <h2>References</h2>
-        <ul class="ref">
-          <li>
-            <a href="https://github.com/ohmaseclaro/atrium">github.com/ohmaseclaro/atrium</a> —
-            monorepo, issues, PRs
-          </li>
-          <li><a href="https://demo.atriumjs.dev">demo.atriumjs.dev</a> — hosted demo</li>
-          <li>
-            <a href="https://github.com/ohmaseclaro/atrium/tree/main/docs">Documentation tree</a> —
-            user guide, quick start, design
-          </li>
-          <li>
+        <section
+          id="deploy"
+          class="deployment"
+          aria-labelledby="deploy-heading"
+          data-od-id="deployment"
+        >
+          <div class="section-heading">
+            <h2 id="deploy-heading" data-od-id="deploy-heading">Self-hosting essentials</h2>
+            <p>Atrium is a library and worker you run with the rest of your application.</p>
+          </div>
+          <ol class="deploy-list">
+            <li data-od-id="deploy-worker">
+              <h3>Run the worker</h3>
+              <p>
+                Build <code>docker/worker/Dockerfile</code> and publish port 7070 to loopback only,
+                or run <code>npx atrium-worker</code>. Set the same shared secret on the worker and
+                your server.
+              </p>
+            </li>
+            <li data-od-id="deploy-router">
+              <h3>Mount the Express router</h3>
+              <p>
+                Configure your policies and worker dial address, mount the router, and register
+                <code>handleViewerUpgrade</code> on the HTTP server.
+              </p>
+            </li>
+            <li data-od-id="deploy-proxy">
+              <h3>Proxy HTTP and WebSockets</h3>
+              <p>
+                Put the Express app behind your reverse proxy and enable WebSocket upgrades for the
+                viewer connection.
+              </p>
+            </li>
+          </ol>
+          <div class="doc-links">
             <a href="https://github.com/ohmaseclaro/atrium/blob/main/deploy/README.md"
-              >deploy/README.md</a
+              >Deployment guide</a
             >
-            — VPS bootstrap
-          </li>
-          <li>
-            <a href="https://github.com/ohmaseclaro/atrium/blob/main/docs/atrium-v2-design.md"
-              >v0.2 design draft</a
-            >
-            — roadmap
-          </li>
-        </ul>
-      </section>
+            <a href="https://github.com/ohmaseclaro/atrium/tree/main/docs">All documentation</a>
+          </div>
+        </section>
+      </div>
+    </main>
 
-      <footer>
-        © Atrium contributors. MIT License.
-        <a href="https://github.com/ohmaseclaro/atrium">GitHub</a> ·
-        <a href="https://www.npmjs.com/org/atriumjs">npm</a> ·
-        <a href="https://demo.atriumjs.dev">Demo</a>
-      </footer>
-    </div>
+    <footer data-od-id="site-footer">
+      <div class="shell footer-inner">
+        <p>Atrium is open-source software under the MIT License.</p>
+        <div class="footer-links" aria-label="Footer links">
+          <a href="https://github.com/ohmaseclaro/atrium/blob/main/LICENSE">MIT</a>
+          <a href="https://github.com/ohmaseclaro/atrium">GitHub</a>
+          <a href="https://www.npmjs.com/org/atriumjs">npm</a>
+          <a href="https://demo.atriumjs.dev">Demo</a>
+        </div>
+      </div>
+    </footer>
   </body>
 </html>
