@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { RemoteBrowser } from "@atriumjs/react";
-import { endedMessage, githubErrorMessage } from "./messages.js";
+import { endedMessage, githubErrorMessage, startErrorMessage } from "./messages.js";
 
 const DEMO_REPO = "ohmaseclaro/atrium";
 
@@ -182,12 +182,8 @@ export function App(): JSX.Element {
           15_000,
         );
         if (!res.ok) {
-          const body = await res.text();
-          if (res.status === 429)
-            throw new Error(
-              "All demo browser slots are in use right now. Please wait a moment and try again.",
-            );
-          throw new Error(`HTTP ${res.status}: ${body}`);
+          console.warn("atrium-demo: session start failed", res.status, await res.text());
+          throw new Error(startErrorMessage(res.status));
         }
         const data = (await res.json()) as SessionPayload;
         setSession(data);

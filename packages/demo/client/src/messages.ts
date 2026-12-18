@@ -28,3 +28,14 @@ export function githubErrorMessage(code: string | undefined): string {
       return "The agent couldn't read your GitHub session. Please try again.";
   }
 }
+
+/** Copy for a failed POST /atrium/sessions; the response body is for logs, not visitors. */
+export function startErrorMessage(status: number): string {
+  if (status === 429) {
+    return "All demo browser slots are in use right now. Please wait a moment and try again.";
+  }
+  if (status >= 500) {
+    return "The demo browser is restarting or unavailable. Please try again in a minute.";
+  }
+  return "The demo couldn't start a remote browser. Please try again.";
+}
