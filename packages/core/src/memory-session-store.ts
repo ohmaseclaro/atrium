@@ -166,7 +166,13 @@ export class MemorySessionStore {
   /** Mark a session as freshly active (called on per-session HTTP routes). */
   touch(sessionId: string): void {
     const rec = this.sessions.get(sessionId);
-    if (rec) rec.lastActivityAt = this.now();
+    if (!rec) return;
+    rec.lastActivityAt = this.now();
+    // An active viewer must be able to reconnect (tab switch, network blip) with the same token.
+    rec.viewerTokenExpiresAt = Math.max(
+      rec.viewerTokenExpiresAt,
+      rec.lastActivityAt + VIEWER_TOKEN_TTL_MS,
+    );
   }
 
   /** Snapshot of recent server→viewer JSON for reconnect (ring buffer, not cleared). */

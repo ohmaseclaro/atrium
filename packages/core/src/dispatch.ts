@@ -144,6 +144,9 @@ export async function dispatchAtrium(ctx: DispatchCtx): Promise<Response> {
       return json({ error: "invalid_session_body", detail: parsed.error.flatten() }, 400);
     }
     const b = parsed.data;
+    if (b.initialUrl && !urlAllowed(b.initialUrl, ctx.policies.urlAllowlist)) {
+      return json({ error: "url_not_allowed" }, 400);
+    }
     const hasStorageState = b.storageState != null && typeof b.storageState === "object";
     // Only call worker bootstrap when the client sent explicit bootstrap fields.
     // Policy `defaultViewport` is merged into the payload when we bootstrap, but must

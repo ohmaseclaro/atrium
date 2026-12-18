@@ -180,6 +180,22 @@ describe("dispatchAtrium", () => {
     expect(body.max).toBe(2);
   });
 
+  it("rejects an initialUrl outside policies.urlAllowlist before creating a session", async () => {
+    const store = newStore();
+    const config: CreateAtriumConfig = {
+      authorize: async () => ({ tenantId: "t", userId: "u" }),
+      policies: { ...basePolicies, urlAllowlist: ["https://github.com/*"] },
+      worker: { dialBase: "ws://127.0.0.1:9", sharedSecret: "s" },
+    };
+    const res = await dispatchAtrium(
+      makeCtx(input("POST", "/sessions", { initialUrl: "https://example.com/" }), store, config),
+    );
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("url_not_allowed");
+    expect(store.countByTenant("t")).toBe(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   // ----- Fix 4: defaultViewport -----
 
   it("forwards policies.defaultViewport in bootstrap when client sends initialUrl but no viewport", async () => {

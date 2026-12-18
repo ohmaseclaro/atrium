@@ -18,7 +18,7 @@ export const demoPolicies = {
   idleTtlMs: 10 * 60_000,
   // Per-IP budget: one user should never need more than 2 concurrent sessions.
   maxConcurrentSessionsPerTenant: 2,
-  urlAllowlist: ["*"],
+  urlAllowlist: ["https://github.com/*"],
   defaultViewport: { w: 1280, h: 800 },
 };
 

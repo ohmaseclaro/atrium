@@ -27,6 +27,18 @@ describe("MemorySessionStore", () => {
     expect(store.resolveViewerToken(rec.viewerToken)?.sessionId).toBe(rec.sessionId);
   });
 
+  it("keeps the viewer token valid while the session is active", () => {
+    let now = 0;
+    const store = fresh({ now: () => now });
+    const rec = store.createSession({ tenantId: "t", userId: "u" });
+    now = 4 * 60_000;
+    store.touch(rec.sessionId);
+    now = 8 * 60_000;
+    expect(store.resolveViewerToken(rec.viewerToken)?.sessionId).toBe(rec.sessionId);
+    now = 9 * 60_000 + 1;
+    expect(store.resolveViewerToken(rec.viewerToken)).toBeUndefined();
+  });
+
   it("appendUpstreamJson records replay for hello", () => {
     const store = fresh();
     const rec = store.createSession({ tenantId: "t", userId: "u" });
