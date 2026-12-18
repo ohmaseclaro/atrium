@@ -157,6 +157,7 @@ export async function dispatchAtrium(ctx: DispatchCtx): Promise<Response> {
       (b.cookies?.length ?? 0) > 0 ||
       (b.initialUrl !== undefined && b.initialUrl.length > 0) ||
       b.viewport !== undefined ||
+      b.deviceScaleFactor !== undefined ||
       (b.clientCertificates?.length ?? 0) > 0 ||
       !ctx.policies.urlAllowlist.includes("*");
 
@@ -168,6 +169,7 @@ export async function dispatchAtrium(ctx: DispatchCtx): Promise<Response> {
       if (b.cookies !== undefined) payload.cookies = b.cookies;
       if (b.initialUrl !== undefined) payload.initialUrl = b.initialUrl;
       if (effectiveViewport !== undefined) payload.viewport = effectiveViewport;
+      if (b.deviceScaleFactor !== undefined) payload.deviceScaleFactor = b.deviceScaleFactor;
       if (b.clientCertificates !== undefined) payload.clientCertificates = b.clientCertificates;
       if (!ctx.policies.urlAllowlist.includes("*")) {
         payload.urlAllowlist = ctx.policies.urlAllowlist;

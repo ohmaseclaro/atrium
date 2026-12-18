@@ -343,6 +343,109 @@ describe("RemoteBrowser", () => {
     ]);
   });
 
+  it("opens the phone keyboard on a tap that lands on a remote text field", async () => {
+    class TestPointerEvent extends MouseEvent {
+      pointerType: string;
+      pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerType = init.pointerType ?? "mouse";
+        this.pointerId = init.pointerId ?? 1;
+      }
+    }
+    vi.stubGlobal("PointerEvent", TestPointerEvent);
+    vi.stubGlobal("navigator", { ...navigator, maxTouchPoints: 5 });
+    render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        interactive
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last?.sent).toContain('{"t":"watch_editables"}'));
+    const ws = FakeWebSocket.last!;
+    const canvas = screen.getByLabelText("Remote browser stream") as HTMLCanvasElement;
+    canvas.width = 800;
+    canvas.height = 600;
+    canvas.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300 }) as DOMRect;
+    await act(async () => {
+      ws.emitMessage({ t: "control", holder: "human", reason: "api" });
+      ws.emitMessage({
+        t: "editables",
+        rects: [{ x: 100, y: 100, w: 200, h: 40, kind: "password" }],
+      });
+    });
+    const kbd = screen.getByLabelText("Remote keyboard input") as HTMLInputElement;
+    const finger = { pointerType: "touch", pointerId: 3 };
+    const tap = (x: number, y: number) => {
+      fireEvent.pointerDown(canvas, { ...finger, clientX: x, clientY: y });
+      fireEvent.pointerUp(canvas, { ...finger, clientX: x, clientY: y });
+    };
+
+    await waitFor(() => {
+      tap(100, 60); // viewport (200, 120): inside the field
+      expect(document.activeElement).toBe(kbd);
+    });
+    expect(kbd.type).toBe("password");
+
+    ws.sent.length = 0;
+    const typed = new InputEvent("beforeinput", {
+      inputType: "insertText",
+      data: "s3",
+      cancelable: true,
+    });
+    kbd.dispatchEvent(typed);
+    expect(typed.defaultPrevented).toBe(true);
+    kbd.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true }),
+    );
+    fireEvent.keyDown(kbd, { key: "Enter", code: "Enter" });
+    fireEvent.keyUp(kbd, { key: "Enter", code: "Enter" });
+    fireEvent.keyDown(kbd, { key: "x", code: "KeyX" });
+    expect(ws.sent.map((m) => JSON.parse(m) as unknown)).toEqual([
+      { t: "ime", text: "s3", isComposing: false },
+      { t: "input", kind: "key", payload: { type: "down", key: "Backspace", code: "" } },
+      { t: "input", kind: "key", payload: { type: "up", key: "Backspace", code: "" } },
+      { t: "input", kind: "key", payload: { type: "down", key: "Enter", code: "Enter" } },
+      { t: "input", kind: "key", payload: { type: "up", key: "Enter", code: "Enter" } },
+    ]);
+
+    tap(20, 280); // outside every field
+    expect(document.activeElement).not.toBe(kbd);
+  });
+
+  it("with fitViewport, asks the worker to resize the page to the stream area", async () => {
+    let onResize: () => void = () => undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          onResize = cb;
+        }
+        observe(): void {
+          onResize();
+        }
+        disconnect(): void {}
+      },
+    );
+    const { container } = render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        fitViewport
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const stage = container.querySelector("#atrium-remote-panel")!.parentElement!;
+    stage.getBoundingClientRect = () => ({ width: 390.4, height: 700 }) as DOMRect;
+    await waitFor(() =>
+      expect(FakeWebSocket.last!.sent).toContain(JSON.stringify({ t: "resize", w: 390, h: 700 })),
+    );
+  });
+
   it("renders an animated loading bar on { t: 'loading', loading: true }", async () => {
     const { container } = render(
       <RemoteBrowser
@@ -416,7 +519,7 @@ describe("RemoteBrowser", () => {
     expect(ev.defaultPrevented).toBe(true);
   });
 
-  it("forwards composition events as { t: 'ime' } messages", async () => {
+  it("forwards only the final text of a composition as { t: 'ime' }", async () => {
     const { container } = render(
       <RemoteBrowser
         sessionId="sid"
@@ -444,8 +547,7 @@ describe("RemoteBrowser", () => {
     const ime = ws.sent
       .map((s) => JSON.parse(s) as { t: string; text?: string; isComposing?: boolean })
       .filter((m) => m.t === "ime");
-    expect(ime.length).toBe(3);
-    expect(ime[2]).toEqual({ t: "ime", text: "あい", isComposing: false });
+    expect(ime).toEqual([{ t: "ime", text: "あい", isComposing: false }]);
   });
 
   it("flushes held modifiers on window blur", async () => {

@@ -327,3 +327,104 @@ describe.skipIf(!existsSync(chromium.executablePath()))("navigation guard", () =
     await context.close();
   });
 });
+
+describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
+  const secret = "phone-secret";
+  const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
+  let srv: Awaited<ReturnType<typeof startWorkerServer>>;
+  let ws: WebSocket;
+  const json: Record<string, unknown>[] = [];
+  const frames: Buffer[] = [];
+  let waiters: (() => void)[] = [];
+
+  const until = async <T>(find: () => T | undefined): Promise<T> => {
+    for (;;) {
+      const hit = find();
+      if (hit !== undefined) return hit;
+      await new Promise<void>((resolve) => waiters.push(resolve));
+    }
+  };
+  const lastOf = (t: string) => [...json].reverse().find((m) => m.t === t);
+  const send = (m: unknown) => ws.send(JSON.stringify(m));
+  const jpegWidth = (b: Buffer): number => {
+    for (let i = 2; i < b.length - 8; i++) {
+      if (b[i] === 0xff && (b[i + 1] === 0xc0 || b[i + 1] === 0xc2)) return b.readUInt16BE(i + 7);
+    }
+    return 0;
+  };
+
+  beforeAll(async () => {
+    srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+    const base = `http://127.0.0.1:${srv.port}`;
+    const html =
+      `<input id="u" style="position:absolute;left:20px;top:100px;width:200px;height:30px">` +
+      `<input type="password" style="position:absolute;left:20px;top:200px;width:200px;height:30px">` +
+      `<input type="checkbox" style="position:absolute;left:20px;top:300px">`;
+    await fetch(`${base}/internal/session/p1/bootstrap`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        initialUrl: `data:text/html,${encodeURIComponent(html)}`,
+        viewport: { w: 390, h: 700 },
+        deviceScaleFactor: 2,
+      }),
+    });
+    await fetch(`${base}/internal/session/p1/control`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ holder: "human" }),
+    });
+    ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("p1")}`, { headers: auth });
+    ws.on("message", (d, isBinary) => {
+      if (isBinary) frames.push(d as Buffer);
+      else json.push(JSON.parse(d.toString()) as Record<string, unknown>);
+      const w = waiters;
+      waiters = [];
+      for (const f of w) f();
+    });
+    await until(() => lastOf("hello"));
+  }, 60_000);
+
+  afterAll(async () => {
+    ws?.close();
+    await srv?.close();
+  });
+
+  it("renders at the requested size and device scale factor", async () => {
+    expect(lastOf("hello")).toMatchObject({ viewport: { w: 390, h: 700 } });
+    const frame = await until(() => frames[0]);
+    expect(jpegWidth(frame)).toBe(780);
+  });
+
+  it("reports where the text fields are once asked", async () => {
+    send({ t: "watch_editables" });
+    const msg = (await until(() => lastOf("editables"))) as {
+      rects: { x: number; y: number; w: number; h: number; kind: string }[];
+    };
+    expect(msg.rects.map((r) => r.kind)).toEqual(["text", "password"]);
+    expect(msg.rects[0]).toMatchObject({ x: 20, y: 100, w: 200, h: 30 });
+  });
+
+  it("types only the final text of an IME composition", async () => {
+    for (const type of ["down", "up"]) {
+      send({ t: "input", kind: "mouse", payload: { type, x: 60, y: 115 } });
+    }
+    send({ t: "ime", text: "ab", isComposing: true });
+    send({ t: "ime", text: "xyz", isComposing: false });
+    for (const [type, key] of [
+      ["down", "Control"],
+      ["down", "a"],
+      ["up", "a"],
+      ["up", "Control"],
+    ]) {
+      send({ t: "input", kind: "key", payload: { type, key } });
+    }
+    send({ t: "input", kind: "clipboard", payload: { action: "copy" } });
+    expect(await until(() => lastOf("clipboard"))).toMatchObject({ text: "xyz" });
+  });
+
+  it("resizes the page to the viewer's stage", async () => {
+    send({ t: "resize", w: 500, h: 600 });
+    expect(await until(() => lastOf("viewport"))).toEqual({ t: "viewport", w: 500, h: 600 });
+  });
+});

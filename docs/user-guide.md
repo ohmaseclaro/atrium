@@ -146,17 +146,17 @@ Links that open **`target="_blank"`** (or “Open in new tab”) create a **new 
 
 All routes are under your **`mountPath`** (default **`/atrium`**). Typical set:
 
-| Method         | Path                             | Purpose                                                                                                          |
-| -------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `POST`         | `/sessions`                      | Create session; optional bootstrap body (`initialUrl`, `storageState`, cookies, viewport, `clientCertificates`). |
-| `GET`          | `/sessions/:id`                  | Session metadata.                                                                                                |
-| `DELETE`       | `/sessions/:id`                  | Destroy session.                                                                                                 |
-| `POST`         | `/sessions/:id/control`          | Grant or release control (`human` / `agent`).                                                                    |
-| `POST`         | `/sessions/:id/navigate`         | Host-driven navigation.                                                                                          |
-| `GET`          | `/sessions/:id/cookies`          | Export cookies.                                                                                                  |
-| `GET`          | `/sessions/:id/storage-state`    | Playwright `storageState`.                                                                                       |
-| `GET` / `POST` | `/sessions/:id/session-snapshot` | Combined snapshot; POST applies to live session.                                                                 |
-| `GET`          | `/healthz`, `/readyz`            | Health checks.                                                                                                   |
+| Method         | Path                             | Purpose                                                                                                                               |
+| -------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST`         | `/sessions`                      | Create session; optional bootstrap body (`initialUrl`, `storageState`, cookies, viewport, `deviceScaleFactor`, `clientCertificates`). |
+| `GET`          | `/sessions/:id`                  | Session metadata.                                                                                                                     |
+| `DELETE`       | `/sessions/:id`                  | Destroy session.                                                                                                                      |
+| `POST`         | `/sessions/:id/control`          | Grant or release control (`human` / `agent`).                                                                                         |
+| `POST`         | `/sessions/:id/navigate`         | Host-driven navigation.                                                                                                               |
+| `GET`          | `/sessions/:id/cookies`          | Export cookies.                                                                                                                       |
+| `GET`          | `/sessions/:id/storage-state`    | Playwright `storageState`.                                                                                                            |
+| `GET` / `POST` | `/sessions/:id/session-snapshot` | Combined snapshot; POST applies to live session.                                                                                      |
+| `GET`          | `/healthz`, `/readyz`            | Health checks.                                                                                                                        |
 
 Host routes must use **your** authentication (`authorize`); viewer WebSocket uses **`viewerToken`**.
 

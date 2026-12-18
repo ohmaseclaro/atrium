@@ -223,6 +223,7 @@ type ServerMessage =
   | { t: "cursor"; cursor: CSSCursor }
   | { t: "loading"; loading: boolean; progress?: number }
   | { t: "viewport"; w: number; h: number } // resize ack
+  | { t: "editables"; rects: { x: number; y: number; w: number; h: number; kind: string }[] } // after watch_editables
   | { t: "error"; code: string; message: string }
   | { t: "bye"; reason: "destroyed" | "idle" | "evicted" | "error" };
 ```
@@ -237,8 +238,9 @@ type ClientMessage =
   | { t: "input"; kind: "key"; event: KeyEvent }
   | { t: "input"; kind: "wheel"; deltaX: number; deltaY: number; x: number; y: number }
   | { t: "input"; kind: "touch"; ... }                  // mobile emulation
-  | { t: "ime"; text: string; isComposing: boolean }    // IME composition
-  | { t: "resize"; w: number; h: number }
+  | { t: "ime"; text: string; isComposing: boolean }    // typed text; only isComposing: false is inserted
+  | { t: "resize"; w: number; h: number }               // fitViewport; worker clamps to 240..3840 x 240..2160
+  | { t: "watch_editables" }                            // touch viewers: report text field rects
   | { t: "navigate"; url: string }                      // user typed a URL in the toolbar
   | { t: "back" } | { t: "forward" } | { t: "reload" }
   | { t: "request_control" }

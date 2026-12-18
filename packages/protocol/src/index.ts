@@ -48,6 +48,16 @@ export const serverMessageSchema = z.discriminatedUnion("t", [
     progress: z.number().optional(),
   }),
   z.object({ t: z.literal("viewport"), w: z.number(), h: z.number() }),
+  /**
+   * Editable fields of the active page, in viewport pixels. Sent only after `watch_editables`, so a
+   * touch viewer can open the phone keyboard inside the tap gesture that lands on one.
+   */
+  z.object({
+    t: z.literal("editables"),
+    rects: z.array(
+      z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number(), kind: z.string() }),
+    ),
+  }),
   z.object({
     t: z.literal("tabs"),
     tabs: z.array(
@@ -102,7 +112,9 @@ export const clientMessageSchema = z.union([
     text: z.string(),
     isComposing: z.boolean(),
   }),
+  /** Resize the remote page to the viewer's stage (worker clamps it). */
   z.object({ t: z.literal("resize"), w: z.number(), h: z.number() }),
+  z.object({ t: z.literal("watch_editables") }),
   z.object({ t: z.literal("navigate"), url: z.string() }),
   z.object({ t: z.literal("back") }),
   z.object({ t: z.literal("forward") }),
@@ -166,6 +178,8 @@ export const sessionBootstrapBodySchema = z
         h: z.number().int().positive().max(2160),
       })
       .optional(),
+    /** 2 keeps frames sharp on phone screens. */
+    deviceScaleFactor: z.number().min(1).max(3).optional(),
     clientCertificates: z.array(clientCertificateSchema).optional(),
   })
   .strict();

@@ -105,6 +105,12 @@ export type RemoteBrowserProps = {
    * For reliable fullscreen, call `element.requestFullscreen()` from the same user gesture that shows this tree (before awaiting network).
    */
   fullScreen?: boolean;
+  /**
+   * Resize the remote page to the stream area (debounced), so a phone gets a phone-width page
+   * instead of a scaled-down desktop one. Needs a bounded height, e.g. `fullScreen`. With several
+   * viewers on one session, the last resize wins.
+   */
+  fitViewport?: boolean;
   onExitFullScreen?: () => void;
   /**
    * Called whenever the internal WebSocket connection status changes.
@@ -135,6 +141,17 @@ export type RemoteBrowserHandle = {
   requestControl: () => void;
   /** Ask the server to return control to the agent. */
   releaseControl: () => void;
+};
+
+type EditableRect = { x: number; y: number; w: number; h: number; kind: string };
+
+/** Phone keyboard layout for the remote field's input type. */
+const INPUT_MODES: Record<string, "email" | "tel" | "url" | "numeric" | "search"> = {
+  email: "email",
+  tel: "tel",
+  url: "url",
+  number: "numeric",
+  search: "search",
 };
 
 function sendWs(ws: WebSocket, msg: ClientMessage): void {
@@ -181,6 +198,10 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
 
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
+    /** Hidden field that phones open their keyboard for; see `focusKeyboardAt`. */
+    const kbdRef = useRef<HTMLInputElement | null>(null);
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    const editablesRef = useRef<EditableRect[]>([]);
     const onControlChangeRef = useRef(props.onControlChange);
     const onTerminatedRef = useRef(props.onTerminated);
     const onWebAuthnRequestRef = useRef(props.onWebAuthnRequest);
@@ -264,6 +285,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         setRemoteLoading(false);
         setWebauthnToast(null);
         setFirstFrame(false);
+        editablesRef.current = [];
         if (webauthnToastTimerRef.current) {
           clearTimeout(webauthnToastTimerRef.current);
           webauthnToastTimerRef.current = null;
@@ -289,6 +311,10 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
               setViewport({ w: msg.viewport.w, h: msg.viewport.h });
               setHolder(msg.control.holder);
               onControlChangeRef.current?.(msg.control.holder);
+              if (navigator.maxTouchPoints > 0) sendWs(ws, { t: "watch_editables" });
+            }
+            if (msg.t === "editables") {
+              editablesRef.current = msg.rects;
             }
             if (msg.t === "control") {
               setHolder(msg.holder);
@@ -566,6 +592,40 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       const sendMouse = (type: string, ev: PointerEvent): void =>
         sendMouseAt(type, ev.clientX, ev.clientY, ev.button);
 
+      const kbd = kbdRef.current;
+
+      /**
+       * Phones only open their keyboard when a field gets focus inside the tap itself, so the
+       * worker's last list of editable fields decides here, without a round trip.
+       */
+      const focusKeyboardAt = (clientX: number, clientY: number): void => {
+        if (!kbd) return;
+        const at = clientToViewport(clientX, clientY);
+        const hit =
+          at &&
+          editablesRef.current.find(
+            (r) =>
+              at.x >= r.x - 4 && at.x <= r.x + r.w + 4 && at.y >= r.y - 4 && at.y <= r.y + r.h + 4,
+          );
+        if (!hit) {
+          if (document.activeElement === kbd) kbd.blur();
+          return;
+        }
+        kbd.type = hit.kind === "password" ? "password" : "text";
+        kbd.inputMode = INPUT_MODES[hit.kind] ?? "text";
+        // Sit where the finger is, so the page scrolls the tapped field above the keyboard.
+        const rect = canvas.getBoundingClientRect();
+        kbd.style.left = `${clientX - rect.left}px`;
+        kbd.style.top = `${clientY - rect.top}px`;
+        kbd.focus();
+      };
+
+      const pressKey = (key: string): void => {
+        for (const type of ["down", "up"]) {
+          sendWs(ws, { t: "input", kind: "key", payload: { type, key, code: "" } });
+        }
+      };
+
       // A finger drag scrolls the remote page (wheel at the finger); a tap is a click.
       // Mouse and pen keep sending raw pointer events.
       const TAP_SLOP_PX = 10;
@@ -584,12 +644,14 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         } catch {
           /* ignore */
         }
-        // Make sure subsequent key chords (Cmd/Ctrl+V, etc.) target the canvas.
-        // Without focus, keydown listeners on the canvas never fire.
-        try {
-          canvas.focus({ preventScroll: true });
-        } catch {
-          canvas.focus();
+        if (ev.pointerType !== "touch") {
+          // Make sure subsequent key chords (Cmd/Ctrl+V, etc.) target the canvas.
+          // Without focus, keydown listeners on the canvas never fire.
+          try {
+            canvas.focus({ preventScroll: true });
+          } catch {
+            canvas.focus();
+          }
         }
         if (ev.pointerType === "touch") {
           if (!touch) {
@@ -609,6 +671,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       const onPointerUp = (ev: PointerEvent): void => {
         if (ev.pointerType === "touch") {
           if (touch?.id === ev.pointerId && !touch.scrolling) {
+            focusKeyboardAt(touch.x, touch.y);
             sendMouseAt("move", touch.x, touch.y, 0);
             sendMouseAt("down", touch.x, touch.y, 0);
             sendMouseAt("up", touch.x, touch.y, 0);
@@ -729,16 +792,25 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       const isCutChord = (ev: KeyboardEvent): boolean =>
         accel(ev) && (ev.key === "x" || ev.key === "X");
 
+      /** Keys typed into the hidden field whose keydown went out as a key, so their keyup does too. */
+      const kbdDown = new Set<string>();
+      /** Text typed into the hidden field arrives as `beforeinput`, not as keys. */
+      const isTextKey = (ev: KeyboardEvent): boolean =>
+        ev.target === kbd &&
+        !accel(ev) &&
+        (ev.key.length === 1 || ev.key === "Unidentified" || ev.key === "Dead");
+
       const onKeyDown = (ev: KeyboardEvent): void => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        if (ev.target !== canvas) return;
+        if (ev.target !== canvas && ev.target !== kbd) return;
         // Suppress keystrokes that are part of an active IME composition.
-        // `compositionstart/update/end` carry the actual user-visible text via the
-        // `ime` channel. Forwarding these as raw key events double-fires CJK input.
+        // `compositionend` carries the actual user-visible text via the `ime` channel.
+        // Forwarding these as raw key events double-fires CJK input.
         if (ev.isComposing || ev.keyCode === 229 || ev.key === "Process") {
-          ev.preventDefault();
+          if (ev.target === canvas) ev.preventDefault();
           return;
         }
+        if (isTextKey(ev)) return;
         if (isPasteChord(ev)) {
           ev.preventDefault();
           readLocalClipboardAndPaste();
@@ -760,6 +832,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           return;
         }
         ev.preventDefault();
+        if (ev.target === kbd) kbdDown.add(ev.key);
         sendWs(ws, {
           t: "input",
           kind: "key",
@@ -768,7 +841,11 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       };
       const onKeyUp = (ev: KeyboardEvent): void => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        if (ev.target !== canvas) return;
+        if (ev.target === kbd) {
+          if (!kbdDown.delete(ev.key)) return;
+        } else if (ev.target !== canvas) {
+          return;
+        }
         if (ev.isComposing || ev.keyCode === 229 || ev.key === "Process") {
           ev.preventDefault();
           return;
@@ -808,35 +885,67 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         if (document.visibilityState === "hidden") releaseAllModifiers();
       };
 
+      // The mousedown a browser synthesizes after a tap would focus the canvas and take focus
+      // (and the phone keyboard) away from the hidden field.
+      const onTouchEnd = (ev: TouchEvent): void => {
+        if (ev.cancelable) ev.preventDefault();
+      };
+
       const onPointerCancel = (): void => {
         touch = null;
         releaseAllModifiers();
       };
 
-      const onCompStart = (e: CompositionEvent): void => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        sendWs(ws, { t: "ime", text: e.data ?? "", isComposing: true });
-      };
-      const onCompUpdate = (e: CompositionEvent): void => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        sendWs(ws, { t: "ime", text: e.data ?? "", isComposing: true });
-      };
       const onCompEnd = (e: CompositionEvent): void => {
+        if (kbd) kbd.value = "";
+        if (ws.readyState !== WebSocket.OPEN || !e.data) return;
+        sendWs(ws, { t: "ime", text: e.data, isComposing: false });
+      };
+
+      /** Phone keyboard input. The hidden field stays empty; everything typed is forwarded. */
+      const onBeforeInput = (ev: InputEvent): void => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        sendWs(ws, { t: "ime", text: e.data ?? "", isComposing: false });
+        const text = ev.data ?? ev.dataTransfer?.getData("text/plain") ?? "";
+        switch (ev.inputType) {
+          case "insertText":
+          case "insertReplacementText":
+            ev.preventDefault();
+            if (text) sendWs(ws, { t: "ime", text, isComposing: false });
+            return;
+          case "insertFromPaste":
+            ev.preventDefault();
+            sendPasteText(text);
+            return;
+          case "insertLineBreak":
+          case "insertParagraph":
+            ev.preventDefault();
+            pressKey("Enter");
+            return;
+          case "deleteContentBackward":
+            ev.preventDefault();
+            pressKey("Backspace");
+            return;
+          case "deleteContentForward":
+            ev.preventDefault();
+            pressKey("Delete");
+            return;
+        }
       };
 
       canvas.addEventListener("pointerdown", onPointerDown);
       canvas.addEventListener("pointerup", onPointerUp);
       canvas.addEventListener("pointermove", onPointerMove);
       canvas.addEventListener("pointercancel", onPointerCancel);
+      canvas.addEventListener("touchend", onTouchEnd, { passive: false });
       canvas.addEventListener("wheel", onWheel, { passive: false });
       canvas.addEventListener("contextmenu", onContextMenu);
       canvas.addEventListener("keydown", onKeyDown);
       canvas.addEventListener("keyup", onKeyUp);
-      canvas.addEventListener("compositionstart", onCompStart);
-      canvas.addEventListener("compositionupdate", onCompUpdate);
       canvas.addEventListener("compositionend", onCompEnd);
+      kbd?.addEventListener("keydown", onKeyDown);
+      kbd?.addEventListener("keyup", onKeyUp);
+      kbd?.addEventListener("compositionend", onCompEnd);
+      kbd?.addEventListener("beforeinput", onBeforeInput);
       document.addEventListener("paste", onDocumentPaste, true);
       window.addEventListener("blur", onWinBlur);
       document.addEventListener("visibilitychange", onVis);
@@ -846,18 +955,44 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         canvas.removeEventListener("pointerup", onPointerUp);
         canvas.removeEventListener("pointermove", onPointerMove);
         canvas.removeEventListener("pointercancel", onPointerCancel);
+        canvas.removeEventListener("touchend", onTouchEnd);
         canvas.removeEventListener("wheel", onWheel);
         canvas.removeEventListener("contextmenu", onContextMenu);
         canvas.removeEventListener("keydown", onKeyDown);
         canvas.removeEventListener("keyup", onKeyUp);
-        canvas.removeEventListener("compositionstart", onCompStart);
-        canvas.removeEventListener("compositionupdate", onCompUpdate);
         canvas.removeEventListener("compositionend", onCompEnd);
+        kbd?.removeEventListener("keydown", onKeyDown);
+        kbd?.removeEventListener("keyup", onKeyUp);
+        kbd?.removeEventListener("compositionend", onCompEnd);
+        kbd?.removeEventListener("beforeinput", onBeforeInput);
+        kbd?.blur();
         document.removeEventListener("paste", onDocumentPaste, true);
         window.removeEventListener("blur", onWinBlur);
         document.removeEventListener("visibilitychange", onVis);
       };
     }, [interactive, holder, status, viewport.w, viewport.h]);
+
+    const fitViewport = props.fitViewport ?? false;
+    useEffect(() => {
+      if (!fitViewport || status !== "live") return;
+      const stage = stageRef.current;
+      const ws = wsRef.current;
+      if (!stage || !ws || typeof ResizeObserver === "undefined") return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const observer = new ResizeObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const r = stage.getBoundingClientRect();
+          if (r.width < 1 || r.height < 1) return;
+          sendWs(ws, { t: "resize", w: Math.round(r.width), h: Math.round(r.height) });
+        }, 150);
+      });
+      observer.observe(stage);
+      return () => {
+        observer.disconnect();
+        clearTimeout(timer);
+      };
+    }, [fitViewport, status]);
 
     /**
      * Mirror the remote page's CSS cursor onto the canvas so the user sees text/pointer/grab
@@ -935,6 +1070,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
     /** Letterboxed stage: matches session viewport aspect ratio, centered, max width capped. */
     const streamStage = (
       <div
+        ref={stageRef}
         style={{
           width: "100%",
           display: "flex",
@@ -1141,6 +1277,33 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
               userSelect: "none",
             }}
           />
+          {interactive ? (
+            <input
+              ref={kbdRef}
+              aria-label="Remote keyboard input"
+              autoCapitalize="off"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              tabIndex={-1}
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: 1,
+                height: 20,
+                padding: 0,
+                border: 0,
+                opacity: 0,
+                // 16px keeps iOS from zooming the page when the field takes focus.
+                fontSize: 16,
+                color: "transparent",
+                background: "transparent",
+                caretColor: "transparent",
+                pointerEvents: "none",
+              }}
+            />
+          ) : null}
         </div>
       </div>
     );

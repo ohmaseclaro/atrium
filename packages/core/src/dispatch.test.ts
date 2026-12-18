@@ -211,6 +211,26 @@ describe("dispatchAtrium", () => {
     });
   });
 
+  it("passes deviceScaleFactor to the worker and rejects one above 3", async () => {
+    const store = newStore();
+    const config: CreateAtriumConfig = {
+      authorize: async () => ({ tenantId: "t", userId: "u" }),
+      policies: basePolicies,
+      worker: { dialBase: "ws://127.0.0.1:9", sharedSecret: "s" },
+    };
+    const res = await dispatchAtrium(
+      makeCtx(input("POST", "/sessions", { deviceScaleFactor: 2 }), store, config),
+    );
+    expect(res.status).toBe(201);
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({ deviceScaleFactor: 2 });
+
+    const tooBig = await dispatchAtrium(
+      makeCtx(input("POST", "/sessions", { deviceScaleFactor: 4 }), store, config),
+    );
+    expect(tooBig.status).toBe(400);
+  });
+
   // ----- Fix 4: defaultViewport -----
 
   it("forwards policies.defaultViewport in bootstrap when client sends initialUrl but no viewport", async () => {

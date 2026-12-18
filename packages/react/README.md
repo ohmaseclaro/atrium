@@ -85,6 +85,12 @@ The viewer shows a brief non-blocking **toast** (`role="status"`) when a site at
 - `webauthnNotice={true}` (default) — show the toast.
 - `webauthnNotice={false}` — silent; pair with `onWebAuthnRequest` for custom UX.
 
+### Phones
+
+- A finger drag scrolls the remote page and a tap clicks.
+- On touch screens the viewer asks the worker where the page's text fields are. A tap on one focuses a hidden field (`aria-label="Remote keyboard input"`) in the same gesture, so the phone opens its keyboard; typed text, Backspace and Enter go to the remote field. A password field gets the secure keyboard. Fields inside iframes or shadow roots are not detected.
+- `fitViewport` resizes the remote page to the stream area. Pair it with `fullScreen`, and start the session with `viewport` and `deviceScaleFactor: 2` in the `POST /sessions` body so a phone gets a sharp, phone-width page from the first frame.
+
 ### Pointer coordinates
 
 The live JPEG may be **letterboxed** inside the viewer (`object-fit: contain`) while the session keeps a fixed **viewport** aspect ratio from `hello`. Pointer events are mapped through the **visible image** rectangle so clicks line up with Playwright `page.mouse` coordinates.

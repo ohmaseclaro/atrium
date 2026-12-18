@@ -116,6 +116,13 @@ type LiveSession = {
   /** Persisted across context rebuilds (e.g. `replaceLiveSessionStorage`). */
   clientCertificates?: ClientCertificateRuntime[];
   urlAllowlist?: string[];
+  deviceScaleFactor: number;
+  /** Size the viewer asked for with `resize`; new tabs open at it too. */
+  viewportOverride?: { width: number; height: number };
+  /** Inputs and resizes run in arrival order, so a tap lands before the text typed after it. */
+  inputChain?: Promise<void>;
+  /** Set by `watch_editables`; JSON of the last `editables` sent, to skip repeats. */
+  editables?: { last: string; timer?: ReturnType<typeof setTimeout> };
 };
 
 const sessions = new Map<string, LiveSession>();
@@ -159,6 +166,7 @@ type PendingBootstrap = {
   cookies?: unknown[];
   initialUrl?: string;
   viewport?: { width: number; height: number };
+  deviceScaleFactor?: number;
   clientCertificates?: ClientCertificate[];
   urlAllowlist?: string[];
 };
@@ -220,6 +228,8 @@ function parseBootstrapPayload(raw: unknown): PendingBootstrap | null {
       out.viewport = { width: Math.floor(w), height: Math.floor(h) };
     }
   }
+  const dsf = o.deviceScaleFactor;
+  if (typeof dsf === "number" && dsf >= 1 && dsf <= 3) out.deviceScaleFactor = dsf;
   if (Array.isArray(o.clientCertificates)) {
     const valid: ClientCertificate[] = [];
     for (const item of o.clientCertificates) {
@@ -246,6 +256,7 @@ function parseBootstrapPayload(raw: unknown): PendingBootstrap | null {
     (out.cookies?.length ?? 0) === 0 &&
     out.initialUrl === undefined &&
     out.viewport === undefined &&
+    out.deviceScaleFactor === undefined &&
     (out.clientCertificates?.length ?? 0) === 0 &&
     out.urlAllowlist === undefined
   ) {
@@ -343,6 +354,8 @@ async function dispatchClientInput(live: LiveSession, msg: ClientMessage): Promi
     return;
   }
   if (msg.t === "ime") {
+    // Partial composition text would be inserted again with every update; only the final text counts.
+    if (msg.isComposing) return;
     const text = typeof msg.text === "string" ? msg.text : "";
     if (!text) return;
     await page.keyboard.insertText(text);
@@ -393,6 +406,89 @@ async function dispatchClientInput(live: LiveSession, msg: ClientMessage): Promi
   }
 }
 
+function enqueueInput(live: LiveSession, run: () => Promise<void>): void {
+  live.inputChain = (live.inputChain ?? Promise.resolve())
+    .then(run)
+    .catch((e) => console.warn("[atrium-worker] input failed", e));
+}
+
+async function resizeLiveViewport(live: LiveSession, w: number, h: number): Promise<void> {
+  if (!Number.isFinite(w) || !Number.isFinite(h)) return;
+  const size = {
+    width: Math.round(Math.min(3840, Math.max(240, w))),
+    height: Math.round(Math.min(2160, Math.max(240, h))),
+  };
+  const now = live.page.viewportSize();
+  if (now && now.width === size.width && now.height === size.height) return;
+  live.viewportOverride = size;
+  for (const pg of live.tabIds.values()) {
+    await pg.setViewportSize(size).catch(() => undefined);
+  }
+  await stopScreencastPipeline(live);
+  await startScreencastPipeline(live);
+  emitActiveViewport(live);
+}
+
+/** Visible text fields of the active page's main frame, in viewport pixels. */
+async function readEditables(
+  page: Page,
+): Promise<{ x: number; y: number; w: number; h: number; kind: string }[]> {
+  return page.evaluate(() => {
+    const notText = new Set([
+      "hidden",
+      "checkbox",
+      "radio",
+      "button",
+      "submit",
+      "reset",
+      "file",
+      "image",
+      "range",
+      "color",
+    ]);
+    const out: { x: number; y: number; w: number; h: number; kind: string }[] = [];
+    const els = document.querySelectorAll<HTMLElement>(
+      "input, textarea, [contenteditable]:not([contenteditable='false'])",
+    );
+    for (const el of els) {
+      let kind = "text";
+      if (el instanceof HTMLInputElement) {
+        if (notText.has(el.type) || el.disabled || el.readOnly) continue;
+        kind = el.type;
+      } else if (el instanceof HTMLTextAreaElement) {
+        if (el.disabled || el.readOnly) continue;
+        kind = "textarea";
+      } else if (!el.isContentEditable) {
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
+      out.push({ x: r.left, y: r.top, w: r.width, h: r.height, kind });
+      if (out.length >= 100) break;
+    }
+    return out;
+  });
+}
+
+/** At most one read per 250 ms, always one after the last frame of a burst. */
+function scheduleEditables(live: LiveSession): void {
+  const ed = live.editables;
+  if (!ed || ed.timer) return;
+  ed.timer = setTimeout(() => {
+    ed.timer = undefined;
+    if (sessions.get(live.sessionId) !== live) return;
+    readEditables(live.page)
+      .then((rects) => {
+        const json = JSON.stringify(rects);
+        if (json === ed.last) return;
+        ed.last = json;
+        sendJson(live.sink, { t: "editables", rects });
+      })
+      .catch(() => undefined);
+  }, 250);
+}
+
 async function stopScreencastPipeline(live: LiveSession): Promise<void> {
   await live.cdp.send("Page.stopScreencast").catch(() => undefined);
   if (live.screencastFrameListener) {
@@ -411,8 +507,8 @@ async function startScreencastPipeline(live: LiveSession): Promise<void> {
     await live.cdp.send("Page.startScreencast", {
       format: "jpeg",
       quality: live.screencast.quality,
-      maxWidth: Math.min(vp.width, 1920),
-      maxHeight: Math.min(vp.height, 1200),
+      maxWidth: Math.min(vp.width * live.deviceScaleFactor, 2560),
+      maxHeight: Math.min(vp.height * live.deviceScaleFactor, 2560),
       everyNthFrame: live.screencast.everyNthFrame,
     });
   };
@@ -454,6 +550,7 @@ async function startScreencastPipeline(live: LiveSession): Promise<void> {
       mime: "image/jpeg",
     });
     w.send(Buffer.from(payload.data, "base64"));
+    scheduleEditables(live);
     await live.cdp.send("Page.screencastFrameAck", { sessionId: payload.sessionId });
   };
   live.screencastFrameListener = onFrame;
@@ -542,6 +639,8 @@ async function switchActiveTab(live: LiveSession, tabId: string): Promise<void> 
   await startScreencastPipeline(live);
   scheduleTabsBroadcast(live);
   emitActiveViewport(live);
+  if (live.editables) live.editables.last = "";
+  scheduleEditables(live);
   await emitActiveNavigateTitle(live);
 }
 
@@ -550,6 +649,8 @@ async function onNewPageFromContext(live: LiveSession, newPage: Page): Promise<v
   live.tabIds.set(id, newPage);
   live.pageToTabId.set(newPage, id);
   wireTabPage(live, id, newPage);
+  if (live.viewportOverride)
+    await newPage.setViewportSize(live.viewportOverride).catch(() => undefined);
   await switchActiveTab(live, id);
 }
 
@@ -914,7 +1015,10 @@ async function replaceLiveSessionStorage(
 
   await live.context.close().catch(() => undefined);
 
-  const hints = applyClientCertificates(desktopContextHints(size), live.clientCertificates);
+  const hints = applyClientCertificates(
+    desktopContextHints(size, live.deviceScaleFactor),
+    live.clientCertificates,
+  );
   let context: BrowserContext;
   if (payload.storageState != null && typeof payload.storageState === "object") {
     context = await live.browser.newContext({
@@ -1112,7 +1216,16 @@ function wireDialSocket(
       if (msg.t === "webauthn_decision") {
         return;
       }
-      await dispatchClientInput(liveNow, msg);
+      if (msg.t === "resize") {
+        enqueueInput(liveNow, () => resizeLiveViewport(liveNow, msg.w, msg.h));
+        return;
+      }
+      if (msg.t === "watch_editables") {
+        liveNow.editables ??= { last: "" };
+        scheduleEditables(liveNow);
+        return;
+      }
+      enqueueInput(liveNow, () => dispatchClientInput(liveNow, msg));
     } catch (e) {
       console.warn("[atrium-worker] dial message parse/handle error", e);
     }
@@ -1184,10 +1297,16 @@ async function attachSessionPipeline(
     if (fromPc) pendingControl.delete(sessionId);
 
     const viewport = pending?.viewport ?? defaultViewportSize();
-    browser = await chromium.launch(stealthLaunchOptions(isHeadless(options), viewport));
+    const deviceScaleFactor = pending?.deviceScaleFactor ?? 1;
+    browser = await chromium.launch(
+      stealthLaunchOptions(isHeadless(options), viewport, deviceScaleFactor),
+    );
 
     const decodedCerts = decodeClientCertificates(pending?.clientCertificates);
-    const hints = applyClientCertificates(desktopContextHints(viewport), decodedCerts);
+    const hints = applyClientCertificates(
+      desktopContextHints(viewport, deviceScaleFactor),
+      decodedCerts,
+    );
 
     if (pending?.storageState != null && typeof pending.storageState === "object") {
       context = await browser.newContext({
@@ -1225,6 +1344,7 @@ async function attachSessionPipeline(
       frameSeq: 0,
       clientCertificates: decodedCerts,
       urlAllowlist: pending?.urlAllowlist,
+      deviceScaleFactor,
     };
     sessions.set(sessionId, live);
     registerFirstTab(live, page, firstTabId);

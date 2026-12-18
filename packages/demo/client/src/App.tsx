@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { flushSync } from "react-dom";
 import { RemoteBrowser } from "@atriumjs/react";
 import { endedMessage, githubErrorMessage, startErrorMessage } from "./messages.js";
+import { currentScreen, sessionStartBody } from "./session-start.js";
 
 const DEMO_REPO = "ohmaseclaro/atrium";
 
@@ -177,7 +178,7 @@ export function App(): JSX.Element {
           {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ initialUrl: "https://github.com/login" }),
+            body: JSON.stringify(sessionStartBody(currentScreen())),
           },
           15_000,
         );
@@ -367,6 +368,7 @@ export function App(): JSX.Element {
                 wsUrl={session.wsUrl}
                 chrome="full"
                 fullScreen
+                fitViewport={currentScreen().touch}
                 showSessionStatus={false}
                 interactive
                 webauthnNotice

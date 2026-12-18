@@ -35,10 +35,10 @@ export function defaultViewportSize(): { width: number; height: number } {
  * Browser-context hints that look like a normal desktop Chrome session.
  * Merge with `storageState` / cookies as needed.
  */
-export function desktopContextHints(viewport: {
-  width: number;
-  height: number;
-}): BrowserContextOptions {
+export function desktopContextHints(
+  viewport: { width: number; height: number },
+  deviceScaleFactor = 1,
+): BrowserContextOptions {
   const userAgent = process.env.ATRIUM_USER_AGENT?.trim() || DEFAULT_USER_AGENT;
   const locale = process.env.ATRIUM_LOCALE?.trim() || "en-US";
   const timezoneId = process.env.ATRIUM_TIMEZONE?.trim() || "America/Los_Angeles";
@@ -55,7 +55,7 @@ export function desktopContextHints(viewport: {
     locale,
     timezoneId,
     colorScheme,
-    deviceScaleFactor: 1,
+    deviceScaleFactor,
     hasTouch: false,
     isMobile: false,
     reducedMotion: "no-preference",
@@ -70,6 +70,7 @@ export function desktopContextHints(viewport: {
 export function stealthLaunchOptions(
   headless: boolean,
   viewport: { width: number; height: number },
+  deviceScaleFactor = 1,
 ): LaunchOptions {
   const channel = process.env.ATRIUM_CHROMIUM_CHANNEL?.trim();
   const base: LaunchOptions = {
@@ -89,6 +90,8 @@ export function stealthLaunchOptions(
        * remote viewer can't see. Belt-and-suspenders to the per-page init script.
        */
       "--disable-features=WebAuthenticationCableLinking,WebAuthenticationConditionalUI,WebAuthenticationCableServer,DigitalAssetLinks",
+      // An emulated scale factor alone still screencasts at CSS-pixel size.
+      ...(deviceScaleFactor !== 1 ? [`--force-device-scale-factor=${deviceScaleFactor}`] : []),
     ],
   };
   if (
