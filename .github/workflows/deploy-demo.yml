@@ -10,6 +10,8 @@ on:
       - "packages/express/**"
       - "packages/react/**"
       - "packages/protocol/**"
+      - "packages/worker/**"
+      - "docker/worker/**"
       - "pnpm-lock.yaml"
       - "package.json"
       - "tsconfig.base.json"

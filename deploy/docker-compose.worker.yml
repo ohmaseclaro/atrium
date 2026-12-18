@@ -19,3 +19,5 @@ services:
       ATRIUM_WORKER_PORT: "7070"
       NODE_ENV: production
     restart: unless-stopped
+    # Reaps the Chromium helpers Playwright leaves behind; node as PID 1 never does.
+    init: true
