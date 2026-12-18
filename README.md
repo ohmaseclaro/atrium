@@ -44,7 +44,7 @@ This repository is a **pnpm monorepo** (`packages/*`) implementing the architect
 Install the core packages into your app:
 
 ```bash
-npm install express @atriumjs/express @atriumjs/react @atriumjs/worker
+npm install express@4 @atriumjs/express @atriumjs/react @atriumjs/worker
 npm install react react-dom
 npx playwright install chromium
 ```
@@ -77,7 +77,7 @@ Open the app, edit the tweet if you want, then click **Login and post**. The dem
 The demo is private, but the core pieces publish as public npm packages:
 
 ```bash
-npm install express @atriumjs/express @atriumjs/react @atriumjs/worker
+npm install express@4 @atriumjs/express @atriumjs/react @atriumjs/worker
 ```
 
 `@atriumjs/protocol` is a shared dependency for schemas and wire types. `@atriumjs/worker` also exposes the `atrium-worker` binary for running the Chromium worker from an installed package.
