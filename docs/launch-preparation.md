@@ -32,12 +32,12 @@ Record on a clean machine (no notification banners, no extra tabs). Use QuickTim
 
 Script:
 
-1. (0–3s) Open the app. Show the "Login and post" button.
-2. (3–8s) Click it. Real Chromium fades in. Status pill shows "Automation in control."
-3. (8–18s) X login screen appears. Pill flips to "You have control." You type credentials.
-4. (18–25s) Click "I'm logged in — post my tweet." Pill flips back to "Automation in control."
-5. (25–35s) Watch the agent compose and post the tweet.
-6. (35–40s) Show the resulting tweet on a real X tab.
+1. (0–3s) Open the app. Show the "Start the demo" button.
+2. (3–8s) Click it. Real Chromium fades in with GitHub's sign-in page.
+3. (8–20s) You have control. Type credentials, then the 2FA or device verification code.
+4. (20–25s) Click "I'm signed in, show who I am." The agent takes control.
+5. (25–33s) Watch the agent open your private repository list in the streamed browser.
+6. (33–40s) The "Logged in as" card shows your avatar, @username and private repository count.
 
 Captions overlaid (optional but huge for sharing): "Real Chromium. In your React app. Hand control to a human. Get the cookies back."
 

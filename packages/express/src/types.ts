@@ -48,8 +48,8 @@ export type AtriumConfig = {
    * When set, the `Host` header is not used for `wsUrl` / transport URLs (prevents Host forgery).
    */
   publicBaseUrl?: string;
-  /** Enables demo-only `POST .../x-demo/compose-tweet`. Off by default. */
-  enableDemoComposeRoutes?: boolean;
+  /** Enables demo-only `POST .../github/whoami` and `POST .../github/star`. Off by default. */
+  enableGitHubDemoRoutes?: boolean;
   /**
    * Base URL for the worker backplane, e.g. ws://127.0.0.1:7070.
    * The API opens outbound WebSockets to `${workerDialBase}/internal/stream/:sessionId` (dial pattern).

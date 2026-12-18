@@ -7,8 +7,8 @@ const dryRun = process.env.ATRIUM_WORKER_DRY === "1";
 /** Headed by default; set `ATRIUM_WORKER_HEADLESS=1` for headless (no X11 / Xvfb). */
 const headless = process.env.ATRIUM_WORKER_HEADLESS === "1";
 
-const enableXDemoCompose =
-  process.env.ATRIUM_X_DEMO_COMPOSE === "1" || process.env.ATRIUM_X_DEMO_COMPOSE === "true";
+const enableGitHubDemo =
+  process.env.ATRIUM_GITHUB_DEMO === "1" || process.env.ATRIUM_GITHUB_DEMO === "true";
 
 // Default transport idle to 3 minutes so a viewer WebSocket drop (tab close,
 // network blip) doesn't leave Chromium running indefinitely.  The explicit
@@ -22,11 +22,11 @@ const server = await startWorkerServer({
   sharedSecret,
   dryRun,
   headless,
-  enableXDemoCompose,
+  enableGitHubDemo,
   transportIdleMs,
 });
 console.log(
-  `[atrium-worker] listening on ${port} dryRun=${dryRun} headless=${headless} xDemoCompose=${enableXDemoCompose}`,
+  `[atrium-worker] listening on ${port} dryRun=${dryRun} headless=${headless} githubDemo=${enableGitHubDemo}`,
 );
 
 function shutdown(): void {

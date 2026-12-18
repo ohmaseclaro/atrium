@@ -383,7 +383,7 @@ const atrium = createAtriumClient({
 });
 
 // Sessions
-const session = await atrium.sessions.create({ initialUrl: "https://x.com/login" });
+const session = await atrium.sessions.create({ initialUrl: "https://github.com/login" });
 const summary = await atrium.sessions.get(session.id);
 const snapshot = await atrium.sessions.snapshot(session.id);
 await atrium.sessions.applySnapshot(session.id, { storageState });
@@ -466,8 +466,8 @@ The 80% use case for this library — "show a login page, let the user sign in, 
 
 ```ts
 const result = await atrium.collect({
-  loginUrl: "https://x.com/i/flow/login",
-  doneWhen: { url: /^https:\/\/x\.com\/home/ }, // or a custom predicate
+  loginUrl: "https://github.com/login",
+  doneWhen: { url: /^https:\/\/github\.com\/?$/ }, // or a custom predicate
   ui: {
     // controls the user-facing surface
     mountSelector: "#atrium", // mount inline
@@ -495,9 +495,8 @@ await atrium.replay({
   storageState,
   run: async ({ page }) => {
     // page: Playwright Page
-    await page.goto("https://x.com/compose/post");
-    await page.fill('[role="textbox"]', "hello");
-    await page.click('button:has-text("Post")');
+    await page.goto("https://github.com/notifications");
+    const unread = await page.locator(".notifications-list-item").count();
   },
 });
 ```
@@ -508,7 +507,7 @@ Wraps: create session with bootstrap → headless run → snapshot fresh state �
 
 ## 10. Zero-config dev mode
 
-Goal: a developer who reads about Atrium on Twitter and runs **one command** sees a working demo within 30 seconds.
+Goal: a developer who reads about Atrium and runs **one command** sees a working demo within 30 seconds.
 
 ```bash
 npx atrium dev
@@ -592,7 +591,7 @@ const atrium = createAtrium({
       idleTtlMs: 45_000, // 45s without input ends it
       memoryMb: 1024, // tighter than production
     },
-    urlAllowlist: ["https://x.com/i/flow/login", "https://x.com/home", "https://x.com/compose/*"],
+    urlAllowlist: ["https://github.com/*"],
     captcha: {
       provider: "turnstile", // Cloudflare Turnstile — free
       siteKey: process.env.TURNSTILE_SITE_KEY,

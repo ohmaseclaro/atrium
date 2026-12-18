@@ -53,10 +53,11 @@ export type CreateAtriumConfig = {
    */
   publicBaseUrl?: string;
   /**
-   * When true, registers `POST /sessions/:id/x-demo/compose-tweet` (demo-only; not for production libraries).
+   * When true, registers `POST /sessions/:id/github/whoami` and `POST /sessions/:id/github/star`
+   * (demo-only; not for production libraries).
    * @default false
    */
-  enableDemoComposeRoutes?: boolean;
+  enableGitHubDemoRoutes?: boolean;
 };
 
 export type SessionRecord = {

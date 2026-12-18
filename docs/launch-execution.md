@@ -29,7 +29,7 @@ All times below are in **Pacific Time**. Convert to your local zone in advance a
 - [ ] Check CI on `main`. If anything is red, fix or revert. Do not launch on a red branch.
 - [ ] `npm view @atriumjs/express version` → confirm 0.3.0 (or whatever you tagged).
 - [ ] `curl -I https://demo.atriumjs.dev` → 200.
-- [ ] Click through the live demo from a fresh incognito window. End-to-end. Login with throwaway credentials. Watch the tweet post. Confirm everything works.
+- [ ] Click through the live demo from a fresh incognito window. End-to-end. Sign in to GitHub with a throwaway account. Watch the Logged in as card appear. Confirm everything works.
 - [ ] Eat breakfast. You won't have time later.
 
 ### 08:00 — final asset check
@@ -219,7 +219,7 @@ The launch isn't done on Day 0. The first week is where the long tail happens.
 Post a follow-up clip. 10–15 second segment of the demo with one specific result:
 
 ```
-Watch a real Twitter login + post happen with two `await`s and one component.
+Watch a real GitHub sign-in, 2FA included, handed to a person and back to the agent with one component.
 
 [10s clip]
 

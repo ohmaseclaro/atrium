@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { RemoteBrowser } from "@atriumjs/react";
-import { endedMessage } from "./ended-message.js";
+import { endedMessage, githubErrorMessage } from "./messages.js";
 
-const DEFAULT_TWEET = "Hello from Atrium X demo - automated post after login.";
+const DEMO_REPO = "ohmaseclaro/atrium";
 
 type SessionPayload = {
   sessionId: string;
@@ -12,37 +12,20 @@ type SessionPayload = {
   expiresAt: number;
 };
 
-type FlowPhase = "tweet" | "starting" | "login" | "posting" | "done";
-
-/** Typed error codes the server can return for compose failures. */
-type XErrorCode =
-  | "x_session_expired"
-  | "x_challenge_required"
-  | "x_rate_limited"
-  | "x_post_failed"
-  | "x_timeout"
-  | "x_compose_failed"
-  | "worker_x_compose_failed";
-
-const X_ERROR_COPY: Record<XErrorCode, string> = {
-  x_session_expired:
-    "Your X session expired before the tweet could be sent. Please try the flow again.",
-  x_challenge_required:
-    'X asked for extra verification mid-flow. Refresh and try again - complete any challenge before clicking "I’m logged in".',
-  x_rate_limited: "X rate-limited this post. Wait a minute, then try again.",
-  x_post_failed: "X rejected the post. The tweet may be a duplicate or contain blocked content.",
-  x_timeout:
-    "The tweet timed out waiting for confirmation from X. It may or may not have been sent - check your profile.",
-  x_compose_failed: "The automation could not complete the tweet. Please try again.",
-  worker_x_compose_failed: "The automation could not complete the tweet. Please try again.",
+type Identity = {
+  login: string;
+  avatarUrl: string;
+  privateRepos: number | null;
+  privateReposMore: boolean;
 };
 
-function friendlyError(raw: unknown): string {
-  if (!(raw instanceof Error)) return "Unknown error";
-  for (const [code, copy] of Object.entries(X_ERROR_COPY) as [XErrorCode, string][]) {
-    if (raw.message.includes(code)) return copy;
+type FlowPhase = "intro" | "starting" | "login" | "checking" | "proof";
+type StarState = "idle" | "working" | "starred" | "already";
+
+class GitHubActionError extends Error {
+  constructor(public readonly code: string | undefined) {
+    super(code ?? "github_demo_failed");
   }
-  return raw.message;
 }
 
 /** Wraps a fetch with an AbortController timeout. */
@@ -52,33 +35,66 @@ function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: number): 
   return fetch(input, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(id));
 }
 
+async function githubAction<T>(sessionId: string, action: "whoami" | "star"): Promise<T> {
+  const res = await fetchWithTimeout(
+    `/atrium/sessions/${sessionId}/github/${action}`,
+    { method: "POST" },
+    45_000,
+  );
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new GitHubActionError(body.error);
+  return body as T;
+}
+
+function errorCopy(e: unknown): string {
+  if (e instanceof Error && e.name === "AbortError") {
+    return "GitHub took too long to answer. Please try again.";
+  }
+  if (e instanceof GitHubActionError) return githubErrorMessage(e.code);
+  return e instanceof Error ? e.message : "Unknown error";
+}
+
+function privateReposLine(id: Identity): string | null {
+  if (id.privateRepos === null) return null;
+  const n = `${id.privateRepos}${id.privateReposMore ? "+" : ""}`;
+  return `${n} private ${id.privateRepos === 1 && !id.privateReposMore ? "repository" : "repositories"}`;
+}
+
+const stripButton: CSSProperties = {
+  width: "100%",
+  border: "none",
+  borderRadius: 12,
+  padding: "12px 16px",
+  fontSize: 15,
+  fontWeight: 600,
+  cursor: "pointer",
+};
+
+const spinner: CSSProperties = {
+  width: 40,
+  height: 40,
+  borderRadius: "50%",
+  border: "3px solid rgba(148,163,184,0.25)",
+  borderTopColor: "#38bdf8",
+  animation: "atrium-spin 0.9s linear infinite",
+};
+
 export function App(): JSX.Element {
   const sessionRef = useRef<SessionPayload | null>(null);
   const flowActiveRef = useRef(false);
   const startGuardRef = useRef(false); // prevents double-click race on the start button
-  /**
-   * Mirror of `phase` state kept in a ref so event callbacks (onTerminated) can
-   * read the current phase without capturing a stale closure value.
-   */
-  const phaseRef = useRef<FlowPhase>("tweet");
 
   const [flowOpen, setFlowOpen] = useState(false);
-  const [phase, setPhase] = useState<FlowPhase>("tweet");
+  const [phase, setPhase] = useState<FlowPhase>("intro");
   const [session, setSession] = useState<SessionPayload | null>(null);
+  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [star, setStar] = useState<StarState>("idle");
   const [error, setError] = useState<string | null>(null);
-  const [busyStart, setBusyStart] = useState(false);
-  const [busyPost, setBusyPost] = useState(false);
-  const [tweetDraft, setTweetDraft] = useState(DEFAULT_TWEET);
+  const [busy, setBusy] = useState(false);
   /** Shadow of RemoteBrowser's internal status - used for stage-aware copy. */
   const [browserStatus, setBrowserStatus] = useState<
     "idle" | "connecting" | "live" | "reconnecting" | "ended"
   >("idle");
-
-  /** Keep phaseRef in sync so callbacks always see the current phase. */
-  const setPhaseTracked = useCallback((p: FlowPhase) => {
-    phaseRef.current = p;
-    setPhase(p);
-  }, []);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -102,11 +118,13 @@ export function App(): JSX.Element {
       if (s) await destroySession(s);
       setSession(null);
       setFlowOpen(false);
-      setPhaseTracked("tweet");
+      setPhase("intro");
+      setIdentity(null);
+      setStar("idle");
       setBrowserStatus("idle");
       if (!opts?.preserveError) setError(null);
     },
-    [destroySession, setPhaseTracked],
+    [destroySession],
   );
 
   // Best-effort session cleanup on page unload
@@ -123,40 +141,24 @@ export function App(): JSX.Element {
     return () => window.removeEventListener("pagehide", onPageHide);
   }, []);
 
-  const grantHuman = useCallback(async (s: SessionPayload) => {
+  const setControl = useCallback(async (s: SessionPayload, to: "human" | "agent") => {
     const res = await fetchWithTimeout(
       `/atrium/sessions/${s.sessionId}/control`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "grant", to: "human" }),
+        body: JSON.stringify(
+          to === "human" ? { action: "grant", to: "human" } : { action: "release" },
+        ),
       },
       10_000,
     );
     if (!res.ok) {
-      const t = await res.text();
-      throw new Error(`Grant control failed: HTTP ${res.status}: ${t}`);
+      throw new Error(`Could not hand control to the ${to}: HTTP ${res.status}`);
     }
   }, []);
 
-  const releaseAgent = useCallback(async (s: SessionPayload) => {
-    const res = await fetchWithTimeout(
-      `/atrium/sessions/${s.sessionId}/control`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "release" }),
-      },
-      10_000,
-    );
-    if (!res.ok) {
-      const t = await res.text();
-      throw new Error(`Return control failed: HTTP ${res.status}: ${t}`);
-    }
-  }, []);
-
-  const loginAndPost = useCallback(() => {
-    // Guard against double-click or rapid re-entry
+  const startDemo = useCallback(() => {
     if (startGuardRef.current || flowActiveRef.current) return;
     startGuardRef.current = true;
 
@@ -164,18 +166,18 @@ export function App(): JSX.Element {
     flowActiveRef.current = true;
     flushSync(() => {
       setFlowOpen(true);
-      setPhaseTracked("starting");
+      setPhase("starting");
     });
 
     void (async () => {
-      setBusyStart(true);
+      setBusy(true);
       try {
         const res = await fetchWithTimeout(
           "/atrium/sessions",
           {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ initialUrl: "https://x.com/i/flow/login" }),
+            body: JSON.stringify({ initialUrl: "https://github.com/login" }),
           },
           15_000,
         );
@@ -183,116 +185,83 @@ export function App(): JSX.Element {
           const body = await res.text();
           if (res.status === 429)
             throw new Error(
-              "All demo browser slots are in use right now — please wait a moment and try again.",
+              "All demo browser slots are in use right now. Please wait a moment and try again.",
             );
           throw new Error(`HTTP ${res.status}: ${body}`);
         }
         const data = (await res.json()) as SessionPayload;
         setSession(data);
-        await grantHuman(data);
-        setPhaseTracked("login");
+        await setControl(data, "human");
+        setPhase("login");
       } catch (e) {
         const msg =
           e instanceof Error && e.name === "AbortError"
-            ? "Timed out while starting the remote browser - please try again."
-            : friendlyError(e);
+            ? "Timed out while starting the remote browser. Please try again."
+            : errorCopy(e);
         setError(msg);
         await leaveFlow({ preserveError: true });
       } finally {
-        setBusyStart(false);
+        setBusy(false);
         startGuardRef.current = false;
       }
     })();
-  }, [grantHuman, leaveFlow, setPhaseTracked]);
+  }, [leaveFlow, setControl]);
 
-  const finishLoginAndTweet = useCallback(async () => {
+  const showWhoIAm = useCallback(async () => {
     const s = sessionRef.current;
     if (!s) return;
-    setBusyPost(true);
+    setBusy(true);
     setError(null);
+    setPhase("checking");
     try {
-      const snap = await fetchWithTimeout(
-        `/atrium/sessions/${s.sessionId}/session-snapshot`,
-        {},
-        15_000,
-      );
-      const snapText = await snap.text();
-      if (!snap.ok) {
-        throw new Error(`Session snapshot failed: HTTP ${snap.status}: ${snapText.slice(0, 800)}`);
-      }
-
-      setPhaseTracked("posting");
-      await releaseAgent(s);
-
-      const compose = await fetchWithTimeout(
-        `/atrium/sessions/${s.sessionId}/x-demo/compose-tweet`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: tweetDraft.trim() || DEFAULT_TWEET }),
-        },
-        75_000, // generous: worker has a 30s post-confirmation timeout internally
-      );
-      if (!compose.ok) {
-        let errorCode: string | undefined;
-        let errorMessage: string | undefined;
-        try {
-          const body = (await compose.json()) as { error?: string; message?: string };
-          errorCode = body.error;
-          errorMessage = body.message;
-        } catch {
-          /* non-JSON body - fall through */
-        }
-        const syntheticErr = new Error(errorCode ?? "compose_failed");
-        if (errorMessage)
-          syntheticErr.message = `${errorCode ?? "compose_failed"}: ${errorMessage}`;
-        throw syntheticErr;
-      }
-
-      // ── Success: tweet sent ───────────────────────────────────────────────────
-      // Immediately free the server-side session so the browser slot is returned
-      // to the pool without waiting for the user to click "Close".  We null-out
-      // sessionRef first so leaveFlow / onTerminated don't double-delete.
-      // The RemoteBrowser will receive a WS "bye" and show "ended", but the
-      // "done" overlay (guarded by phaseRef) keeps the UX intact.
-      const doneSession = sessionRef.current;
-      sessionRef.current = null;
-      setPhaseTracked("done");
-      if (doneSession) void destroySession(doneSession);
+      await setControl(s, "agent");
+      const id = await githubAction<Identity>(s.sessionId, "whoami");
+      if (typeof id.login !== "string" || !id.login) throw new GitHubActionError(undefined);
+      setIdentity(id);
+      setPhase("proof");
     } catch (e) {
-      const msg =
-        e instanceof Error && e.name === "AbortError"
-          ? "Timed out waiting for the tweet to be sent - check your X profile to see if it went through."
-          : friendlyError(e);
-      setError(msg);
-      // Keep the modal open so the user can retry or close manually
-      setPhaseTracked("login");
+      setError(errorCopy(e));
+      setPhase("login");
+      // Hand the browser back so the visitor can finish signing in.
+      await setControl(s, "human").catch(() => undefined);
     } finally {
-      setBusyPost(false);
+      setBusy(false);
     }
-  }, [destroySession, releaseAgent, setPhaseTracked, tweetDraft]);
+  }, [setControl]);
 
-  // ── floating hint copy ──────────────────────────────────────────────────────
+  const starRepo = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s) return;
+    setError(null);
+    setStar("working");
+    try {
+      const r = await githubAction<{ alreadyStarred: boolean }>(s.sessionId, "star");
+      setStar(r.alreadyStarred ? "already" : "starred");
+    } catch (e) {
+      setError(errorCopy(e));
+      setStar("idle");
+    }
+  }, []);
+
   const floatingHint = (() => {
-    if (phase === "starting" || busyStart) {
-      if (browserStatus === "live") return "Loading X - almost there…";
+    if (phase === "starting") {
+      if (browserStatus === "live") return "Loading GitHub…";
       if (browserStatus === "connecting") return "Connecting to your remote browser…";
       return "Allocating a remote browser…";
     }
     if (phase === "login") {
       return (
-        "Sign in on the page below - use password or a one-time code." +
-        " X may ask for extra verification (email/SMS code, captcha): that's normal, just complete it."
+        "Sign in to GitHub in the browser above. If GitHub asks for a verification code or 2FA, " +
+        "enter that too: handing those steps to a person is what Atrium is for."
       );
     }
-    if (phase === "posting") {
-      return "Watch the remote browser - your tweet is being sent…";
-    }
-    if (phase === "done") {
-      return "Your tweet was sent from the remote session. 🎉";
+    if (phase === "checking") {
+      return "The agent has control now and is reading your GitHub session. Read-only.";
     }
     return "";
   })();
+
+  const reposLine = identity ? privateReposLine(identity) : null;
 
   return (
     <div
@@ -337,42 +306,19 @@ export function App(): JSX.Element {
             Atrium demo
           </p>
           <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700, letterSpacing: "-0.02em" }}>
-            Post from a remote browser
+            Sign in to GitHub from a remote browser
           </h1>
           <p style={{ margin: "10px 0 0", fontSize: 14, lineHeight: 1.55, color: "#cbd5e1" }}>
-            One flow: we open X for you in a full-viewport overlay, you sign in, then we capture the
-            session and send this tweet while you watch.
+            We open GitHub in a real Chromium on our server and stream it here. You sign in
+            yourself, including any verification code or 2FA. Then the agent takes over the same
+            session and shows who it is acting as.
+          </p>
+          <p style={{ margin: "10px 0 0", fontSize: 13, lineHeight: 1.55, color: "#94a3b8" }}>
+            Read-only: nothing is written to your GitHub account unless you click Star at the end.
+            Keystrokes are relayed to GitHub&apos;s own sign-in page and not stored; the browser is
+            closed when you finish.
           </p>
         </header>
-
-        <label style={{ display: "block", fontSize: 13, color: "#94a3b8", marginBottom: 8 }}>
-          Tweet
-        </label>
-        <textarea
-          value={tweetDraft}
-          onChange={(e) => setTweetDraft(e.target.value)}
-          maxLength={280}
-          rows={4}
-          disabled={flowOpen}
-          style={{
-            width: "100%",
-            boxSizing: "border-box",
-            resize: "vertical",
-            minHeight: 100,
-            borderRadius: 14,
-            border: "1px solid rgba(255,255,255,0.14)",
-            background: "rgba(2,6,23,0.55)",
-            color: "#f1f5f9",
-            fontSize: 16,
-            lineHeight: 1.45,
-            padding: "14px 16px",
-            outline: "none",
-            fontFamily: "inherit",
-          }}
-        />
-        <p style={{ margin: "8px 0 0", fontSize: 12, color: "#64748b", textAlign: "right" }}>
-          {tweetDraft.length}/280
-        </p>
 
         {error ? (
           <p style={{ color: "#fca5a5", fontSize: 14, marginTop: 16 }} role="alert">
@@ -382,8 +328,8 @@ export function App(): JSX.Element {
 
         <button
           type="button"
-          onClick={loginAndPost}
-          disabled={flowOpen || busyStart || !tweetDraft.trim()}
+          onClick={startDemo}
+          disabled={flowOpen || busy}
           style={{
             marginTop: 22,
             width: "100%",
@@ -392,19 +338,16 @@ export function App(): JSX.Element {
             padding: "14px 22px",
             fontSize: 16,
             fontWeight: 600,
-            cursor: flowOpen || busyStart || !tweetDraft.trim() ? "not-allowed" : "pointer",
+            cursor: flowOpen || busy ? "not-allowed" : "pointer",
             background:
-              flowOpen || busyStart || !tweetDraft.trim()
+              flowOpen || busy
                 ? "rgba(148,163,184,0.35)"
                 : "linear-gradient(135deg, #38bdf8 0%, #2563eb 100%)",
             color: "#020617",
-            boxShadow:
-              flowOpen || busyStart || !tweetDraft.trim()
-                ? "none"
-                : "0 10px 28px rgba(37,99,235,0.45)",
+            boxShadow: flowOpen || busy ? "none" : "0 10px 28px rgba(37,99,235,0.45)",
           }}
         >
-          {busyStart ? "Opening…" : "Login and post"}
+          {flowOpen ? "Opening…" : "Start the demo"}
         </button>
       </article>
 
@@ -419,15 +362,9 @@ export function App(): JSX.Element {
             background: "#020617",
           }}
         >
+          <style>{`@keyframes atrium-spin { to { transform: rotate(360deg); } }`}</style>
           {session ? (
-            <div
-              style={{
-                flex: 1,
-                minHeight: 0,
-                display: "flex",
-                flexDirection: "column",
-              }}
-            >
+            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
               <RemoteBrowser
                 sessionId={session.sessionId}
                 viewerToken={session.viewerToken}
@@ -441,9 +378,8 @@ export function App(): JSX.Element {
                 onStatusChange={setBrowserStatus}
                 onExitFullScreen={() => void leaveFlow()}
                 onTerminated={(reason) => {
-                  // "done" already freed the session, and a visitor who clicked Cancel or
-                  // Close is already leaving: the "bye" that follows is expected.
-                  if (phaseRef.current === "done" || !flowActiveRef.current) return;
+                  // A visitor who clicked Cancel or Close is already leaving: that "bye" is expected.
+                  if (!flowActiveRef.current) return;
                   setError(endedMessage(reason));
                   void leaveFlow({ preserveError: true });
                 }}
@@ -451,7 +387,6 @@ export function App(): JSX.Element {
               />
             </div>
           ) : (
-            // Session not yet allocated - show a spinner while POST /atrium/sessions is in-flight
             <div
               style={{
                 flex: 1,
@@ -464,22 +399,11 @@ export function App(): JSX.Element {
                 fontSize: 15,
               }}
             >
-              <div
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: "50%",
-                  border: "3px solid rgba(148,163,184,0.25)",
-                  borderTopColor: "#38bdf8",
-                  animation: "atrium-spin 0.9s linear infinite",
-                }}
-              />
+              <div style={spinner} />
               <p style={{ margin: 0 }}>Preparing your remote browser…</p>
-              <style>{`@keyframes atrium-spin { to { transform: rotate(360deg); } }`}</style>
             </div>
           )}
 
-          {/* Phase-aware overlay when session is allocated but browser is still warming up */}
           {session &&
           (browserStatus === "connecting" ||
             browserStatus === "idle" ||
@@ -499,23 +423,13 @@ export function App(): JSX.Element {
                 fontSize: 15,
               }}
             >
-              <div
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: "50%",
-                  border: "3px solid rgba(148,163,184,0.25)",
-                  borderTopColor: "#38bdf8",
-                  animation: "atrium-spin 0.9s linear infinite",
-                }}
-              />
+              <div style={spinner} />
               <p style={{ margin: 0 }}>
-                {browserStatus === "live" ? "Loading X…" : "Connecting to remote browser…"}
+                {browserStatus === "live" ? "Loading GitHub…" : "Connecting to remote browser…"}
               </p>
             </div>
           ) : null}
 
-          {/* Floating control strip at the bottom */}
           <div
             style={{
               position: "fixed",
@@ -533,19 +447,54 @@ export function App(): JSX.Element {
               backdropFilter: "blur(10px)",
             }}
           >
-            <p style={{ margin: "0 0 12px", fontSize: 13, lineHeight: 1.5, color: "#e2e8f0" }}>
-              {floatingHint}
-            </p>
+            {floatingHint ? (
+              <p style={{ margin: "0 0 12px", fontSize: 13, lineHeight: 1.5, color: "#e2e8f0" }}>
+                {floatingHint}
+              </p>
+            ) : null}
 
-            {error && (phase === "login" || phase === "posting") ? (
+            {identity && phase === "proof" ? (
+              <section aria-label="Logged in as" style={{ marginBottom: 12 }}>
+                <p
+                  style={{
+                    margin: "0 0 10px",
+                    fontSize: 11,
+                    letterSpacing: "0.12em",
+                    textTransform: "uppercase",
+                    color: "#94a3b8",
+                    fontWeight: 600,
+                  }}
+                >
+                  Logged in as
+                </p>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <img
+                    src={identity.avatarUrl}
+                    alt=""
+                    width={48}
+                    height={48}
+                    style={{ borderRadius: "50%", background: "#1e293b" }}
+                  />
+                  <div>
+                    <p style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>@{identity.login}</p>
+                    {reposLine ? (
+                      <p style={{ margin: "2px 0 0", fontSize: 13, color: "#cbd5e1" }}>
+                        {reposLine}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                <p style={{ margin: "10px 0 0", fontSize: 12, lineHeight: 1.5, color: "#94a3b8" }}>
+                  The agent read this from your signed-in session in the browser above. Nothing was
+                  written to your account.
+                </p>
+              </section>
+            ) : null}
+
+            {error && phase !== "intro" ? (
               <p
                 role="alert"
-                style={{
-                  margin: "0 0 12px",
-                  fontSize: 13,
-                  color: "#fca5a5",
-                  lineHeight: 1.45,
-                }}
+                style={{ margin: "0 0 12px", fontSize: 13, color: "#fca5a5", lineHeight: 1.45 }}
               >
                 {error}
               </p>
@@ -554,56 +503,59 @@ export function App(): JSX.Element {
             {phase === "login" ? (
               <button
                 type="button"
-                onClick={() => void finishLoginAndTweet()}
-                disabled={busyPost || !session}
+                onClick={() => void showWhoIAm()}
+                disabled={busy || !session}
                 style={{
-                  width: "100%",
-                  border: "none",
-                  borderRadius: 12,
-                  padding: "12px 16px",
-                  fontSize: 15,
-                  fontWeight: 600,
-                  cursor: busyPost || !session ? "not-allowed" : "pointer",
-                  background: busyPost || !session ? "rgba(71,85,105,0.6)" : "#f8fafc",
+                  ...stripButton,
+                  cursor: busy || !session ? "not-allowed" : "pointer",
+                  background: busy || !session ? "rgba(71,85,105,0.6)" : "#f8fafc",
                   color: "#0f172a",
                 }}
               >
-                {busyPost
-                  ? "Working…"
-                  : error
-                    ? "Retry - post my tweet"
-                    : "I'm logged in - post my tweet"}
+                {error ? "Try again: show who I am" : "I'm signed in, show who I am"}
               </button>
             ) : null}
 
-            {phase === "done" ? (
-              <button
-                type="button"
-                onClick={() => void leaveFlow()}
-                style={{
-                  width: "100%",
-                  border: "none",
-                  borderRadius: 12,
-                  padding: "12px 16px",
-                  fontSize: 15,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  background: "#38bdf8",
-                  color: "#020617",
-                }}
-              >
-                Close
-              </button>
+            {phase === "proof" ? (
+              <>
+                {star === "starred" || star === "already" ? (
+                  <p style={{ margin: "0 0 10px", fontSize: 13, color: "#86efac" }}>
+                    {star === "starred"
+                      ? `Starred ${DEMO_REPO}. Thank you!`
+                      : `You had already starred ${DEMO_REPO}.`}
+                  </p>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void starRepo()}
+                      disabled={star === "working"}
+                      style={{
+                        ...stripButton,
+                        cursor: star === "working" ? "not-allowed" : "pointer",
+                        background: "transparent",
+                        border: "1px solid rgba(148,163,184,0.45)",
+                        color: "#f8fafc",
+                      }}
+                    >
+                      {star === "working" ? "Starring…" : `Star ${DEMO_REPO} (optional)`}
+                    </button>
+                    <p style={{ margin: "6px 0 10px", fontSize: 11, color: "#64748b" }}>
+                      Stars the repository from your account, only if you click.
+                    </p>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void leaveFlow()}
+                  style={{ ...stripButton, background: "#38bdf8", color: "#020617" }}
+                >
+                  Close
+                </button>
+              </>
             ) : null}
 
-            {phase === "posting" && !busyPost ? null : phase === "posting" ? (
-              <p style={{ margin: 0, fontSize: 13, color: "#94a3b8", textAlign: "center" }}>
-                Capturing session and handing off to automation…
-              </p>
-            ) : null}
-
-            {/* Always-visible exit link so the user is never stuck */}
-            {phase !== "done" ? (
+            {phase !== "proof" ? (
               <button
                 type="button"
                 onClick={() => void leaveFlow()}

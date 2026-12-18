@@ -104,7 +104,7 @@ Two things I didn't expect building this:
 ## Tweet 8 — the CTA
 
 ```
-MIT licensed. Live demo at demo.atriumjs.dev (rate-limited, locked to the X login flow because shipping a public proxy would be irresponsible).
+MIT licensed. Live demo at demo.atriumjs.dev (rate-limited, starts at GitHub's sign-in page; read-only unless you click Star).
 
 Roast it if you see something wrong — there's still a v0.4 to design.
 ```
@@ -147,7 +147,7 @@ _This is where the link lives. X down-ranks first-link-in-tweet-1 hard, so we pu
 This second post often outperforms the launch thread because the algorithm has now learned you have an audience.
 
 ```
-Watch a real Twitter login + post happen with two `await`s and one component.
+Watch a real GitHub sign-in, 2FA included, handed to a person and back to the agent with one component.
 
 [10-15s focused clip]
 

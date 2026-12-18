@@ -105,20 +105,22 @@ describe("dispatchAtrium", () => {
     expect(get.status).toBe(403);
   });
 
-  it("does not expose x-demo route when disabled", async () => {
+  it("does not expose the GitHub demo routes when disabled", async () => {
     const store = newStore();
     const config: CreateAtriumConfig = {
       authorize: async () => ({ tenantId: "t", userId: "u" }),
       policies: basePolicies,
       worker: { dialBase: "ws://127.0.0.1:9", sharedSecret: "s" },
-      enableDemoComposeRoutes: false,
+      enableGitHubDemoRoutes: false,
     };
     const post = await dispatchAtrium(makeCtx(input("POST", "/sessions", {}), store, config));
     const sid = ((await post.json()) as { sessionId: string }).sessionId;
-    const xt = await dispatchAtrium(
-      makeCtx(input("POST", `/sessions/${sid}/x-demo/compose-tweet`, { text: "x" }), store, config),
-    );
-    expect(xt.status).toBe(404);
+    for (const action of ["whoami", "star"]) {
+      const r = await dispatchAtrium(
+        makeCtx(input("POST", `/sessions/${sid}/github/${action}`, {}), store, config),
+      );
+      expect(r.status).toBe(404);
+    }
   });
 
   // ----- Fix 5: single-transport advertisement -----

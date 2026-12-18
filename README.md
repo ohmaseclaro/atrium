@@ -70,7 +70,7 @@ pnpm exec playwright install chromium   # once per machine
 pnpm demo
 ```
 
-Open the app, edit the tweet if you want, then click **Login and post**. The demo opens X in a fullscreen remote browser, hands control to you for login, then resumes automation in the same session.
+Open the app, then click **Start the demo**. The demo opens GitHub's sign-in page in a fullscreen remote browser and hands control to you; after you sign in (including any verification code or 2FA), the agent takes over the same session and shows a read-only **Logged in as** card. Starring the repo is optional and only happens on an explicit click.
 
 ## Installable packages
 

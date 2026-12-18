@@ -264,52 +264,32 @@ export async function dispatchAtrium(ctx: DispatchCtx): Promise<Response> {
     return json({ control: store.getById(rec.sessionId)?.control });
   }
 
-  const mXt = /^\/sessions\/([^/]+)\/x-demo\/compose-tweet$/.exec(p);
-  if (ctx.config.enableDemoComposeRoutes === true && input.method === "POST" && mXt) {
-    const id = decodeURIComponent(mXt[1]);
-    const auth = await authorizeOwnedSession(ctx, id);
+  const mGh = /^\/sessions\/([^/]+)\/github\/(whoami|star)$/.exec(p);
+  if (ctx.config.enableGitHubDemoRoutes === true && input.method === "POST" && mGh) {
+    const auth = await authorizeOwnedSession(ctx, decodeURIComponent(mGh[1]));
     if (auth instanceof Response) return auth;
-    const body = (await input.jsonBody()) as { text?: string };
-    const textBody = body?.text;
-    if (typeof textBody !== "string" || !textBody.trim()) {
-      return json({ error: "missing_text" }, 400);
-    }
-    const trimmed = textBody.trim();
-    if (trimmed.length > 280) return json({ error: "text_too_long" }, 400);
     const r = await workerInternalFetch(
       ctx.workerDialBase,
       ctx.workerSharedSecret,
-      `/internal/session/${encodeURIComponent(auth.rec.sessionId)}/x-demo/compose-tweet`,
-      { method: "POST", body: { text: trimmed } },
+      `/internal/session/${encodeURIComponent(auth.rec.sessionId)}/github/${mGh[2]}`,
+      { method: "POST", body: {} },
     );
-    if (!r.ok) {
-      // Parse the worker's typed error body and forward the error code directly
-      // so clients can react to specific conditions (session_expired, challenge, etc.)
-      let errorCode = "worker_x_compose_failed";
-      let errorMessage = "";
-      try {
-        const body = (await r.json()) as { error?: string; message?: string };
-        if (typeof body.error === "string" && body.error) errorCode = body.error;
-        if (typeof body.message === "string") errorMessage = body.message;
-      } catch {
-        errorMessage = await r
-          .text()
-          .catch(() => "")
-          .then((t) => t.slice(0, 2000));
-      }
-      const statusCode =
-        r.status === 404
-          ? 404
-          : r.status === 409
-            ? 409
-            : r.status === 400
-              ? 400
-              : r.status === 501
-                ? 501
-                : 502;
-      return json({ error: errorCode, message: errorMessage }, statusCode);
+    const raw = await r.text().catch(() => "");
+    let body: { error?: unknown; message?: unknown } = {};
+    try {
+      body = JSON.parse(raw) as typeof body;
+    } catch {
+      /* not JSON: keep the text as the message below */
     }
-    return text(204);
+    if (r.ok) return json(body);
+    // Forward the worker's typed error code so the client can react to it (e.g. not signed in).
+    return json(
+      {
+        error: typeof body.error === "string" && body.error ? body.error : "worker_github_failed",
+        message: typeof body.message === "string" ? body.message : raw.slice(0, 2000),
+      },
+      [400, 404, 409, 501].includes(r.status) ? r.status : 502,
+    );
   }
 
   const mNav = /^\/sessions\/([^/]+)\/navigate$/.exec(p);

@@ -1,8 +1,16 @@
 import { existsSync } from "node:fs";
-import { chromium } from "playwright";
-import { describe, expect, it, afterEach } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { chromium, type Browser } from "playwright";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
-import { internalPath, startWorkerServer } from "./index.js";
+import {
+  GitHubDemoError,
+  internalPath,
+  readGitHubIdentity,
+  starDemoRepo,
+  startWorkerServer,
+} from "./index.js";
 
 describe("internalPath", () => {
   it("builds worker backplane path", () => {
@@ -107,4 +115,85 @@ describe.skipIf(!existsSync(chromium.executablePath()))("live session teardown",
       await srv.close();
     }
   }, 60_000);
+});
+
+describe("GitHub demo routes", () => {
+  it("are not served unless enabled, and unknown paths are 404 instead of a health reply", async () => {
+    const srv = await startWorkerServer({ port: 0, sharedSecret: "s", dryRun: true });
+    try {
+      for (const action of ["whoami", "star"]) {
+        const r = await fetch(`http://127.0.0.1:${srv.port}/internal/session/s1/github/${action}`, {
+          method: "POST",
+          headers: { authorization: "Bearer s" },
+        });
+        expect(r.status).toBe(404);
+      }
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe.skipIf(!existsSync(chromium.executablePath()))("GitHub demo page automation", () => {
+  let signedIn = true;
+  let server: Server;
+  let origin = "";
+  let browser: Browser;
+  const meta = () => `<meta name="user-login" content="${signedIn ? "octocat" : ""}">`;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      const url = new URL(req.url ?? "/", "http://x");
+      if (url.pathname === "/octocat") {
+        res.end(
+          `${meta()}<div id="user-repositories-list"><ul>` +
+            `<li itemprop="owns">a</li><li itemprop="owns">b</li></ul></div>` +
+            `<a rel="next" href="?page=2">Next</a>`,
+        );
+      } else if (url.pathname === "/ohmaseclaro/atrium") {
+        res.end(
+          `${meta()}<button aria-label="Star this repository (5)" ` +
+            `onclick="this.hidden=true;document.getElementById('u').hidden=false">Star</button>` +
+            `<button id="u" hidden aria-label="Unstar this repository (6)">Starred</button>`,
+        );
+      } else {
+        res.end(meta());
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    browser = await chromium.launch({ headless: true });
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    server?.close();
+  });
+
+  it("reads who is signed in and their private repository count", async () => {
+    signedIn = true;
+    const page = await browser.newPage();
+    expect(await readGitHubIdentity(page, origin)).toEqual({
+      login: "octocat",
+      avatarUrl: "https://github.com/octocat.png?size=96",
+      privateRepos: 2,
+      privateReposMore: true,
+    });
+  });
+
+  it("stars the demo repository only after confirming the button flipped", async () => {
+    signedIn = true;
+    const page = await browser.newPage();
+    expect(await starDemoRepo(page, origin)).toEqual({ alreadyStarred: false });
+  });
+
+  it("refuses when nobody is signed in", async () => {
+    signedIn = false;
+    const page = await browser.newPage();
+    await expect(readGitHubIdentity(page, origin)).rejects.toBeInstanceOf(GitHubDemoError);
+    await expect(starDemoRepo(page, origin)).rejects.toMatchObject({
+      code: "github_not_signed_in",
+    });
+  });
 });

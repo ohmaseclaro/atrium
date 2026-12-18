@@ -513,14 +513,23 @@ describe("atrium session snapshot and bootstrap", () => {
     await mock.close();
   });
 
-  it("POST x-demo compose-tweet forwards to the worker", async () => {
-    let composed = false;
-    const mock = await startMockWorkerHttp((_req, res, pathname, body) => {
-      if (pathname.endsWith("/x-demo/compose-tweet") && _req.method === "POST") {
-        composed = true;
-        expect(JSON.parse(body)).toEqual({ text: "hi" });
-        res.writeHead(204);
-        res.end();
+  it("POST github whoami/star forward to the worker and pass typed errors back", async () => {
+    const mock = await startMockWorkerHttp((_req, res, pathname) => {
+      if (pathname.endsWith("/github/whoami") && _req.method === "POST") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            login: "octocat",
+            avatarUrl: "https://github.com/octocat.png?size=96",
+            privateRepos: 3,
+            privateReposMore: false,
+          }),
+        );
+        return;
+      }
+      if (pathname.endsWith("/github/star") && _req.method === "POST") {
+        res.writeHead(409, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "github_not_signed_in", message: "no user" }));
         return;
       }
       res.writeHead(404);
@@ -540,16 +549,19 @@ describe("atrium session snapshot and bootstrap", () => {
       workerDialBase: `ws://127.0.0.1:${mock.port}`,
       workerSharedSecret: "secret",
       mountPath: "/atrium",
-      enableDemoComposeRoutes: true,
+      enableGitHubDemoRoutes: true,
     });
     app.use("/atrium", router);
 
     const created = await request(app).post("/atrium/sessions").send({}).expect(201);
-    await request(app)
-      .post(`/atrium/sessions/${created.body.sessionId}/x-demo/compose-tweet`)
-      .send({ text: "hi" })
-      .expect(204);
-    expect(composed).toBe(true);
+    const who = await request(app)
+      .post(`/atrium/sessions/${created.body.sessionId}/github/whoami`)
+      .expect(200);
+    expect(who.body).toMatchObject({ login: "octocat", privateRepos: 3 });
+    const star = await request(app)
+      .post(`/atrium/sessions/${created.body.sessionId}/github/star`)
+      .expect(409);
+    expect(star.body).toEqual({ error: "github_not_signed_in", message: "no user" });
 
     await mock.close();
   });

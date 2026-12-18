@@ -13,3 +13,18 @@ export function endedMessage(reason: string): string {
       return "Lost the connection to the remote browser. Start the demo again to continue.";
   }
 }
+
+/** Copy for an error code returned by the GitHub demo routes. */
+export function githubErrorMessage(code: string | undefined): string {
+  switch (code) {
+    case "github_not_signed_in":
+      return "GitHub doesn't show a signed-in session yet. Finish signing in, then try again.";
+    case "github_star_failed":
+      return "GitHub didn't confirm the star. Nothing else was changed; you can try again.";
+    case "session_not_active":
+    case "session_not_found":
+      return "The remote browser session is no longer running. Start the demo again.";
+    default:
+      return "The agent couldn't read your GitHub session. Please try again.";
+  }
+}

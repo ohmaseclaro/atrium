@@ -30,7 +30,7 @@ function mapToCore(config: AtriumConfig) {
     mountPath: config.mountPath,
     transports: config.transports,
     publicBaseUrl: config.publicBaseUrl,
-    enableDemoComposeRoutes: config.enableDemoComposeRoutes,
+    enableGitHubDemoRoutes: config.enableGitHubDemoRoutes,
   };
 }
 

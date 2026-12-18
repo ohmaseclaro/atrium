@@ -23,6 +23,15 @@ import type {
   ControlState,
 } from "@atriumjs/protocol";
 import { parseClientMessage, type ServerMessage } from "@atriumjs/protocol";
+import { GitHubDemoError, readGitHubIdentity, starDemoRepo } from "./github-demo.js";
+
+export {
+  DEMO_REPO,
+  GitHubDemoError,
+  type GitHubIdentity,
+  readGitHubIdentity,
+  starDemoRepo,
+} from "./github-demo.js";
 
 /** Decoded client cert ready to hand to Playwright `newContext({ clientCertificates })`. */
 type ClientCertificateRuntime = {
@@ -68,10 +77,10 @@ export type WorkerServerOptions = {
    */
   headless?: boolean;
   /**
-   * Registers `POST /internal/session/:id/x-demo/compose-tweet` (X/Twitter demo automation).
-   * Off by default; enable for the official demo (`ATRIUM_X_DEMO_COMPOSE=1`).
+   * Registers `POST /internal/session/:id/github/{whoami,star}` (GitHub demo automation).
+   * Off by default; enable for the official demo (`ATRIUM_GITHUB_DEMO=1`).
    */
-  enableXDemoCompose?: boolean;
+  enableGitHubDemo?: boolean;
   /**
    * After every API→worker stream WebSocket has disconnected, destroy the Chromium session
    * following this idle delay (ms). `0` disables idle teardown (sessions only end on API DELETE
@@ -235,226 +244,6 @@ function parseBootstrapPayload(raw: unknown): PendingBootstrap | null {
     return null;
   }
   return out;
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// X demo compose — typed errors + post-confirmation
-// ──────────────────────────────────────────────────────────────────────────────
-
-export class XComposeError extends Error {
-  constructor(
-    public readonly code:
-      | "x_session_expired"
-      | "x_challenge_required"
-      | "x_rate_limited"
-      | "x_post_failed"
-      | "x_timeout"
-      | "x_compose_failed",
-    message: string,
-  ) {
-    super(message);
-    this.name = "XComposeError";
-  }
-}
-
-function isXLoginUrl(url: string): boolean {
-  return /x\.com\/(i\/flow\/login|login)|twitter\.com\/login/.test(url);
-}
-
-function isXChallengeUrl(url: string): boolean {
-  return (
-    /x\.com\/(account\/access|i\/flow\/challenge|i\/access_challenge)/.test(url) ||
-    url.includes("arkose") ||
-    url.includes("challenge_type")
-  );
-}
-
-/**
- * Races success signals (editor disappears / URL leaves /compose) against a
- * failure poller (challenge / login redirect / rate limit / timeout).
- *
- * IMPORTANT: `waitForURL` resolves immediately if the current URL already
- * satisfies the predicate.  We therefore only register the URL watcher when
- * we are genuinely at a /compose path at the start of this call; if the page
- * is already at /home the watcher would fire instantly and produce a false
- * positive.
- *
- * Throws a typed XComposeError on any failure path.
- */
-async function waitForXPostConfirmation(
-  page: Page,
-  editorLocator: ReturnType<Page["locator"]>,
-  timeoutMs: number,
-): Promise<void> {
-  const POLL_MS = 900;
-  const deadline = Date.now() + timeoutMs;
-  let settled = false;
-
-  // Only use URL navigation as a success signal when we actually started at
-  // /compose — otherwise waitForURL resolves immediately (false positive).
-  const startedAtCompose = page.url().includes("/compose");
-
-  await new Promise<void>((resolve, reject) => {
-    const finish = (err?: unknown) => {
-      if (settled) return;
-      settled = true;
-      if (err) reject(err);
-      else resolve();
-    };
-
-    // ── success: compose textarea disappears ──────────────────────
-    editorLocator
-      .first()
-      .waitFor({ state: "hidden", timeout: timeoutMs })
-      .then(
-        () => finish(),
-        () => {
-          /* handled by poller timeout */
-        },
-      );
-
-    // ── success: URL leaves /compose (only if we started there) ──
-    if (startedAtCompose) {
-      page
-        .waitForURL((u: URL) => !u.pathname.startsWith("/compose"), { timeout: timeoutMs })
-        .then(
-          () => finish(),
-          () => {
-            /* handled by poller timeout */
-          },
-        );
-    }
-
-    // ── failure poller ────────────────────────────────────────────
-    void (async () => {
-      while (!settled && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, POLL_MS));
-        if (settled) return;
-        const url = page.url();
-        if (isXLoginUrl(url)) {
-          finish(
-            new XComposeError("x_session_expired", `Redirected to login after posting (${url})`),
-          );
-          return;
-        }
-        if (isXChallengeUrl(url)) {
-          finish(
-            new XComposeError("x_challenge_required", `Challenge page after posting (${url})`),
-          );
-          return;
-        }
-        // Check for visible error toasts from X (rate limit, content policy, etc.)
-        const toast = await page
-          .locator('[data-testid="toast"]')
-          .first()
-          .textContent({ timeout: 300 })
-          .catch(() => "");
-        if (/unable to send|whoa there|slow down|something went wrong/i.test(toast ?? "")) {
-          finish(new XComposeError("x_rate_limited", `X error toast: ${toast}`));
-          return;
-        }
-      }
-      if (!settled) {
-        const url = page.url();
-        const toast = await page
-          .locator('[data-testid="toast"]')
-          .first()
-          .textContent({ timeout: 500 })
-          .catch(() => "");
-        if (/unable to send|whoa there|slow down/i.test(toast ?? "")) {
-          finish(new XComposeError("x_rate_limited", `Rate limited: ${toast}`));
-        } else {
-          finish(
-            new XComposeError("x_timeout", `Post not confirmed within ${timeoutMs}ms. URL: ${url}`),
-          );
-        }
-      }
-    })();
-  });
-
-  // Final URL check after a success signal — catch a challenge redirect that
-  // fired right as the editor closed.
-  const finalUrl = page.url();
-  if (isXLoginUrl(finalUrl)) {
-    throw new XComposeError(
-      "x_session_expired",
-      `Session expired immediately after post (${finalUrl})`,
-    );
-  }
-  if (isXChallengeUrl(finalUrl)) {
-    throw new XComposeError(
-      "x_challenge_required",
-      `Challenge shown immediately after post (${finalUrl})`,
-    );
-  }
-}
-
-/**
- * X (Twitter) compose flow — best-effort selectors; the UI changes frequently.
- * Caller must ensure `live.control.holder === "agent"`.
- * Throws XComposeError with a typed `code` on every verifiable failure path.
- */
-async function runXComposeTweet(live: LiveSession, text: string): Promise<void> {
-  const page = live.page;
-
-  // Navigate to compose
-  await page.goto("https://x.com/compose/post", {
-    waitUntil: "domcontentloaded",
-    timeout: 30_000,
-  });
-
-  // X is a SPA — the initial HTML load can briefly show a different URL before
-  // the client router activates.  Wait a moment for the URL to settle at /compose
-  // (or a known error destination like login/challenge).
-  await page
-    .waitForURL(
-      (u: URL) =>
-        u.pathname.startsWith("/compose") || isXLoginUrl(u.href) || isXChallengeUrl(u.href),
-      { timeout: 5_000 },
-    )
-    .catch(() => undefined); // if it times out we check the URL explicitly below
-
-  // Verify we landed on the compose page, not a login / challenge interstitial,
-  // and not silently redirected to /home (which would cause a false-positive post).
-  const postNavUrl = page.url();
-  if (isXLoginUrl(postNavUrl)) {
-    throw new XComposeError(
-      "x_session_expired",
-      `X session expired — redirected to login (${postNavUrl})`,
-    );
-  }
-  if (isXChallengeUrl(postNavUrl)) {
-    throw new XComposeError(
-      "x_challenge_required",
-      `X requires extra verification before composing (${postNavUrl})`,
-    );
-  }
-  if (!postNavUrl.includes("/compose")) {
-    // Redirected to an unexpected page (e.g. /home) — treat as session issue.
-    throw new XComposeError(
-      "x_compose_failed",
-      `Expected /compose but X redirected to ${postNavUrl} — session may be invalid`,
-    );
-  }
-
-  // Use only compose-specific selectors; avoid the broad div[role="textbox"]
-  // fallback which can match the home-feed compose box and produce a false positive.
-  const editor = page
-    .locator('[data-testid="tweetTextarea_0"]')
-    .or(page.locator('div[role="textbox"][data-testid^="tweetTextarea"]'));
-
-  await editor.first().waitFor({ state: "visible", timeout: 30_000 });
-  await editor.first().click({ timeout: 15_000 });
-  await page.keyboard.type(text, { delay: 12 });
-  await new Promise((r) => setTimeout(r, 400));
-
-  // Wait for the tweet button to be enabled, then click
-  const tweetBtn = page.locator('[data-testid="tweetButton"]:not([disabled])').first();
-  await tweetBtn.waitFor({ state: "visible", timeout: 10_000 });
-  await tweetBtn.click({ timeout: 15_000 });
-
-  // Confirm the post actually went through — throws on failure / timeout
-  await waitForXPostConfirmation(page, editor, 30_000);
 }
 
 function mouseButtonFromPayload(v: unknown): "left" | "right" | "middle" {
@@ -896,7 +685,7 @@ async function handleInternalHttp(
   const mApply = /^\/internal\/session\/([^/]+)\/apply-session$/.exec(url.pathname);
   const mPend = /^\/internal\/session\/([^/]+)\/pending-bootstrap$/.exec(url.pathname);
   const mCtrl = /^\/internal\/session\/([^/]+)\/control$/.exec(url.pathname);
-  const mXt = /^\/internal\/session\/([^/]+)\/x-demo\/compose-tweet$/.exec(url.pathname);
+  const mGh = /^\/internal\/session\/([^/]+)\/github\/(whoami|star)$/.exec(url.pathname);
 
   if (req.method === "DELETE" && mPend) {
     const sessionId = decodeURIComponent(mPend[1]);
@@ -935,13 +724,12 @@ async function handleInternalHttp(
     return true;
   }
 
-  if (options.enableXDemoCompose === true && req.method === "POST" && mXt) {
-    const sessionId = decodeURIComponent(mXt[1]);
+  if (options.enableGitHubDemo === true && req.method === "POST" && mGh) {
     if (options.dryRun) {
       writeJson(res, 501, { error: "dry_run" });
       return true;
     }
-    const live = sessions.get(sessionId);
+    const live = sessions.get(decodeURIComponent(mGh[1]));
     if (!live) {
       writeJson(res, 404, { error: "session_not_active" });
       return true;
@@ -950,29 +738,23 @@ async function handleInternalHttp(
       writeJson(res, 409, { error: "control_must_be_agent" });
       return true;
     }
-    const body = (await readJsonBody(req)) as { text?: string };
-    if (typeof body.text !== "string" || !body.text.trim()) {
-      writeJson(res, 400, { error: "missing_text" });
-      return true;
-    }
-    const trimmed = body.text.trim().slice(0, 280);
     try {
-      await runXComposeTweet(live, trimmed);
+      const result =
+        mGh[2] === "whoami" ? await readGitHubIdentity(live.page) : await starDemoRepo(live.page);
+      writeJson(res, 200, result);
     } catch (e) {
-      if (e instanceof XComposeError) {
-        const status =
-          e.code === "x_session_expired" || e.code === "x_challenge_required" ? 409 : 500;
-        writeJson(res, status, { error: e.code, message: e.message });
+      if (e instanceof GitHubDemoError) {
+        writeJson(res, e.code === "github_not_signed_in" ? 409 : 500, {
+          error: e.code,
+          message: e.message,
+        });
       } else {
         writeJson(res, 500, {
-          error: "x_compose_failed",
+          error: "github_demo_failed",
           message: e instanceof Error ? e.message : "unknown",
         });
       }
-      return true;
     }
-    res.writeHead(204);
-    res.end();
     return true;
   }
 
@@ -1184,6 +966,11 @@ export async function startWorkerServer(options: WorkerServerOptions): Promise<{
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer(async (req, res) => {
     if (await handleInternalHttp(req, res, options)) return;
+    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    if (req.method !== "GET" || (path !== "/" && path !== "/healthz")) {
+      writeJson(res, 404, { error: "not_found" });
+      return;
+    }
     const ok = options.dryRun || isHeadless(options) || (await displayReachable());
     res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
     res.end(

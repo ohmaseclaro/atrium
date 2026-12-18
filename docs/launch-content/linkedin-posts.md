@@ -127,7 +127,7 @@ Atrium's worker is ~600 lines of Playwright calls and ~80 lines of CDP screencas
 ```
 A few months ago I was watching AI agent demos. The good ones — Stagehand, Operator, Browser Use — all hit a wall at the same step.
 
-OAuth. The agent walks up to a Google or Twitter or Slack login, freezes, and the demo cuts to "now we have credentials in our config." Off-camera, somebody signed in. The agent didn't.
+OAuth. The agent walks up to a Google or GitHub or Slack login, freezes, and the demo cuts to "now we have credentials in our config." Off-camera, somebody signed in. The agent didn't.
 
 This is not a small wrinkle. Every production scraper, every onboarding flow, every "let me automate this for you" workflow eventually hits a third-party login. Most products solve it by asking the user for their password and storing it. That's how breach reports happen.
 

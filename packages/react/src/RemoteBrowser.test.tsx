@@ -434,12 +434,12 @@ describe("RemoteBrowser", () => {
         t: "webauthn_required",
         id: "auto-1",
         ceremony: "get",
-        rpId: "x.com",
+        rpId: "github.com",
       });
     });
 
     await waitFor(() => {
-      expect(seen).toContain("x.com");
+      expect(seen).toContain("github.com");
     });
 
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

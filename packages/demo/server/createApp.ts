@@ -43,7 +43,7 @@ export function createAtriumDemoApp(): AtriumDemoApp {
     ...(process.env.ATRIUM_PUBLIC_BASE_URL?.trim()
       ? { publicBaseUrl: process.env.ATRIUM_PUBLIC_BASE_URL.trim() }
       : {}),
-    enableDemoComposeRoutes: true,
+    enableGitHubDemoRoutes: true,
     ...(process.env.ATRIUM_WORKER_TLS_INSECURE === "1"
       ? { workerTls: { rejectUnauthorized: false } }
       : {}),

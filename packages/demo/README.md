@@ -29,11 +29,11 @@ pnpm build
 pnpm demo
 ```
 
-Then open [http://127.0.0.1:3333](http://127.0.0.1:3333), edit the tweet if you want, and click **Login and post**. The demo opens X in a fullscreen remote browser, hands control to you for login, then snapshots the session and posts while you watch.
+Then open [http://127.0.0.1:3333](http://127.0.0.1:3333) and click **Start the demo**. The demo opens GitHub's sign-in page in a fullscreen remote browser and hands control to you; after you sign in (including any verification code or 2FA), the agent takes over the same session and shows a read-only **Logged in as** card. Starring the repo is optional and only happens on an explicit click.
 
-### X (Twitter) workflow
+### GitHub workflow
 
-The demo UI has one primary button: **Login and post**. It bootstraps `https://x.com/i/flow/login`, grants human control automatically, keeps a floating **I'm logged in — post my tweet** button visible, then exports cookies + Playwright `storageState`, returns control to automation, and calls the X compose example endpoint. Reliability depends on X. The worker is **headed by default**; optionally use the system **Chrome** channel:
+The demo UI has one primary button: **Start the demo**. It bootstraps `https://github.com/login`, grants human control automatically, and keeps a floating **I'm signed in, show who I am** button visible. That button returns control to automation and calls `POST /atrium/sessions/:id/github/whoami`: the worker reads the signed-in user from the live page and opens their private repository list to count it, all read-only. An optional **Star ohmaseclaro/atrium** button calls `POST /atrium/sessions/:id/github/star`. Both routes need `enableGitHubDemoRoutes: true` on the API and `ATRIUM_GITHUB_DEMO=1` on the worker. The worker is **headed by default**; optionally use the system **Chrome** channel:
 
 ```bash
 ATRIUM_CHROMIUM_CHANNEL=chrome pnpm --filter @atriumjs/worker start

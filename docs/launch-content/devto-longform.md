@@ -18,7 +18,7 @@
 
 Every AI browser agent demo I've watched dies at the same step.
 
-The agent walks up to a Google sign-in. Or a Twitter login. Or a Slack OAuth screen. Or a captcha. Or a passkey prompt. And the demo cuts to "now we have credentials in our config." Off-camera, somebody handled it. The agent didn't.
+The agent walks up to a Google sign-in. Or a GitHub login. Or a Slack OAuth screen. Or a captcha. Or a passkey prompt. And the demo cuts to "now we have credentials in our config." Off-camera, somebody handled it. The agent didn't.
 
 This is not a small wrinkle. Every production scraper, every onboarding flow, every "automate this for me" workflow eventually hits a third-party login. And the third party — by design, by regulatory requirement, by the simple fact that they're not your customer — will always demand a human.
 
@@ -141,7 +141,7 @@ I want this part louder than the "what's done" part, because pre-1.0 OSS marketi
 
 ## How to try it
 
-Live demo: [demo.atriumjs.dev](https://demo.atriumjs.dev). Rate-limited; locked to a single X login flow because shipping a public proxy would be irresponsible. You can sign in to X, post a tweet, and watch the agent capture the cookies.
+Live demo: [demo.atriumjs.dev](https://demo.atriumjs.dev). Rate-limited; it starts at GitHub's sign-in page. You sign in (2FA included), then the agent takes over the same session and shows who it is acting as, read-only. Starring the repo is an optional click.
 
 Local:
 
