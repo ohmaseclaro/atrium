@@ -1,5 +1,11 @@
 # @atriumjs/express
 
+## 0.3.1
+
+### Patch Changes
+
+- Republished with real versions for `@atriumjs/core` and `@atriumjs/protocol`. 0.3.0 listed them as `workspace:*`, so `npm install @atriumjs/express` failed. The install docs now ask for `express@4`, which the `^4.18` peer needs.
+
 ## 0.3.0
 
 ### Minor Changes
