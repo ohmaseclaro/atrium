@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { RemoteBrowser } from "@atriumjs/react";
+import { endedMessage } from "./ended-message.js";
 
 const DEFAULT_TWEET = "Hello from Atrium X demo - automated post after login.";
 
@@ -440,13 +441,11 @@ export function App(): JSX.Element {
                 onStatusChange={setBrowserStatus}
                 onExitFullScreen={() => void leaveFlow()}
                 onTerminated={(reason) => {
-                  // In "done" phase we already freed the session; the "bye" WS
-                  // message is expected — don't tear down the confirmation screen.
-                  if (phaseRef.current === "done") return;
-                  if (reason === "error") {
-                    setError("The remote browser failed to start. Please try again.");
-                  }
-                  void leaveFlow({ preserveError: reason === "error" });
+                  // "done" already freed the session, and a visitor who clicked Cancel or
+                  // Close is already leaving: the "bye" that follows is expected.
+                  if (phaseRef.current === "done" || !flowActiveRef.current) return;
+                  setError(endedMessage(reason));
+                  void leaveFlow({ preserveError: true });
                 }}
                 style={{ flex: 1, minHeight: 0 }}
               />

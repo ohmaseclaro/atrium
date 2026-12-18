@@ -406,7 +406,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         }, 20_000);
       });
 
-      ws.addEventListener("close", () => {
+      ws.addEventListener("close", (ev) => {
         if (pingTimerRef.current) {
           clearInterval(pingTimerRef.current);
           pingTimerRef.current = null;
@@ -418,6 +418,13 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           return;
         }
         if (sessionEndedRef.current) {
+          return;
+        }
+        // The host refused the viewer token: the session is gone, so retrying cannot help.
+        if ((ev as CloseEvent).code === 4403) {
+          sessionEndedRef.current = true;
+          setStatusAndNotify("ended");
+          onTerminatedRef.current?.("invalid_token");
           return;
         }
         reconnectAttemptRef.current += 1;

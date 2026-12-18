@@ -35,11 +35,12 @@ export function createAtrium(config: CreateAtriumConfig) {
       idleTtlMs: config.policies.idleTtlMs,
     },
     onSessionExpired: (sessionId, reason) => {
-      // Best-effort: tell the worker to drop pending bootstrap, then fire the host hook.
+      // Best-effort: the worker closes the browser and sends the viewer `bye` with this reason.
+      const bye = reason === "idle_ttl" ? "idle" : "evicted";
       void workerInternalFetch(
         config.worker.dialBase,
         config.worker.sharedSecret,
-        `/internal/session/${encodeURIComponent(sessionId)}/pending-bootstrap`,
+        `/internal/session/${encodeURIComponent(sessionId)}/pending-bootstrap?reason=${bye}`,
         { method: "DELETE" },
       ).catch(() => undefined);
       void Promise.resolve(config.hooks?.onSessionTerminated?.({ sessionId, reason })).catch(

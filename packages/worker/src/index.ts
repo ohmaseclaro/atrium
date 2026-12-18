@@ -1,5 +1,6 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect } from "node:net";
 import type {
   Browser,
   BrowserContext,
@@ -21,7 +22,7 @@ import type {
   ControlHolder,
   ControlState,
 } from "@atriumjs/protocol";
-import { parseClientMessage } from "@atriumjs/protocol";
+import { parseClientMessage, type ServerMessage } from "@atriumjs/protocol";
 
 /** Decoded client cert ready to hand to Playwright `newContext({ clientCertificates })`. */
 type ClientCertificateRuntime = {
@@ -80,6 +81,8 @@ export type WorkerServerOptions = {
 };
 
 type Sink = { ws: WebSocket | null };
+
+type ByeReason = Extract<ServerMessage, { t: "bye" }>["reason"];
 
 type ScreencastFramePayload = { data: string; sessionId: number };
 
@@ -899,7 +902,11 @@ async function handleInternalHttp(
     const sessionId = decodeURIComponent(mPend[1]);
     pendingBootstraps.delete(sessionId);
     pendingControl.delete(sessionId);
-    await destroyLiveSession(sessionId);
+    const reason = url.searchParams.get("reason");
+    await destroyLiveSession(
+      sessionId,
+      reason === "idle" || reason === "evicted" ? reason : "destroyed",
+    );
     res.writeHead(204);
     res.end();
     return true;
@@ -1072,11 +1079,18 @@ async function handleInternalHttp(
   return false;
 }
 
-async function destroyLiveSession(sessionId: string): Promise<void> {
+async function destroyLiveSession(
+  sessionId: string,
+  reason: ByeReason = "destroyed",
+): Promise<void> {
   clearIdleDestroy(sessionId);
   const live = sessions.get(sessionId);
   if (!live) return;
   sessions.delete(sessionId);
+  const viewer = live.sink.ws;
+  sendJson(live.sink, { t: "bye", reason });
+  live.sink.ws = null;
+  viewer?.close();
   pendingBootstraps.delete(sessionId);
   pendingControl.delete(sessionId);
   if (live.tabBroadcastTimer) clearTimeout(live.tabBroadcastTimer);
@@ -1142,7 +1156,25 @@ function evictOldestIfMemoryPressure(options: WorkerServerOptions): void {
   if (!cap) return;
   if (process.memoryUsage().heapUsed < cap) return;
   const first = sessions.keys().next().value as string | undefined;
-  if (first) void destroyLiveSession(first);
+  if (first) void destroyLiveSession(first, "evicted");
+}
+
+function isHeadless(options: WorkerServerOptions): boolean {
+  return options.headless ?? process.env.ATRIUM_WORKER_HEADLESS === "1";
+}
+
+/** Headed Chromium needs the X server named by `DISPLAY` (Xvfb in the Docker image). */
+function displayReachable(): Promise<boolean> {
+  const m = /^:(\d+)/.exec(process.env.DISPLAY ?? "");
+  if (!m) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const sock = connect(`/tmp/.X11-unix/X${m[1]}`);
+    sock.once("connect", () => {
+      sock.destroy();
+      resolve(true);
+    });
+    sock.once("error", () => resolve(false));
+  });
 }
 
 export async function startWorkerServer(options: WorkerServerOptions): Promise<{
@@ -1152,8 +1184,13 @@ export async function startWorkerServer(options: WorkerServerOptions): Promise<{
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer(async (req, res) => {
     if (await handleInternalHttp(req, res, options)) return;
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, role: "atrium-worker" }));
+    const ok = options.dryRun || isHeadless(options) || (await displayReachable());
+    res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify(
+        ok ? { ok, role: "atrium-worker" } : { ok, role: "atrium-worker", error: "display_down" },
+      ),
+    );
   });
 
   server.on("upgrade", (req, socket, head) => {
@@ -1345,8 +1382,7 @@ async function attachSessionPipeline(
     if (fromPc) pendingControl.delete(sessionId);
 
     const viewport = pending?.viewport ?? defaultViewportSize();
-    const headless = options.headless ?? process.env.ATRIUM_WORKER_HEADLESS === "1";
-    browser = await chromium.launch(stealthLaunchOptions(headless, viewport));
+    browser = await chromium.launch(stealthLaunchOptions(isHeadless(options), viewport));
 
     const decodedCerts = decodeClientCertificates(pending?.clientCertificates);
     const hints = applyClientCertificates(desktopContextHints(viewport), decodedCerts);
@@ -1404,20 +1440,22 @@ async function attachSessionPipeline(
     wireDialSocket(live, ws, sessionId, options);
   } catch (err) {
     pendingBootstraps.delete(sessionId);
+    sendJson(sink, {
+      t: "error",
+      code: "worker_start_failed",
+      message: err instanceof Error ? err.message : "unknown_error",
+    });
     if (sessions.has(sessionId)) {
-      await destroyLiveSession(sessionId);
-    } else if (browser) {
+      await destroyLiveSession(sessionId, "error");
+      return;
+    }
+    if (browser) {
       try {
         await browser.close();
       } catch (e) {
         console.warn("[atrium-worker] browser.close after start failure", e);
       }
     }
-    sendJson(sink, {
-      t: "error",
-      code: "worker_start_failed",
-      message: err instanceof Error ? err.message : "unknown_error",
-    });
     sendJson(sink, { t: "bye", reason: "error" });
     ws.close();
   }

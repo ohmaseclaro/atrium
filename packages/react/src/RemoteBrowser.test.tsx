@@ -109,6 +109,26 @@ describe("RemoteBrowser", () => {
     expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
   });
 
+  it("ends without reconnecting when the host rejects the viewer token (4403)", async () => {
+    const onTerminated = vi.fn();
+    render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        onTerminated={onTerminated}
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const first = FakeWebSocket.last;
+    act(() => {
+      first?.dispatch("close", Object.assign(new Event("close"), { code: 4403 }));
+    });
+    expect(onTerminated).toHaveBeenCalledWith("invalid_token");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(FakeWebSocket.last).toBe(first);
+  });
+
   it("fullScreen shows an exit control bar", async () => {
     render(
       <RemoteBrowser
