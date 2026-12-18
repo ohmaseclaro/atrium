@@ -21,7 +21,8 @@ export function blockedPageHtml(url: string, allowlist: string[]): string {
 <h1 style="font-size:22px">This page is outside this session</h1>
 <p><strong>${escapeHtml(host)}</strong> was not opened. This remote browser only opens:</p>
 <ul>${allowed}</ul>
-<p><a href="#" onclick="history.length > 1 ? history.back() : window.close(); return false">Go back</a></p></body>`;
+<p id="back"><a href="#" onclick="history.back(); return false">Go back</a></p>
+<script>if (history.length < 2) document.getElementById("back").textContent = "Close this tab to return.";</script></body>`;
 }
 
 /** For navigation requests only. */

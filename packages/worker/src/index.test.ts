@@ -322,6 +322,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))("navigation guard", () =
     const { context, page } = await openGuarded();
     const [popup] = await Promise.all([context.waitForEvent("page"), page.click("#popup")]);
     await popup.getByText("This page is outside this session").waitFor();
+    await popup.getByText("Close this tab to return.").waitFor();
     expect(hits).not.toContain(`localhost:${port}/popup`);
     await context.close();
   });
