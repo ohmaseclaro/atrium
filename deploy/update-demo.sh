@@ -111,7 +111,7 @@ elif [ -f "$WORKER_COMPOSE" ]; then
 fi
 
 echo "🔁 Restarting atrium-demo service..."
-if systemctl list-unit-files --type=service 2>/dev/null | grep -q '^atrium-demo\.service'; then
+if systemctl cat atrium-demo.service >/dev/null 2>&1; then
   sudo systemctl restart atrium-demo
   systemctl is-active --quiet atrium-demo && echo -e "${GREEN}✓ atrium-demo is active${NC}" || {
     echo -e "${RED}✗ atrium-demo failed to start — journalctl -u atrium-demo -n 80${NC}"
