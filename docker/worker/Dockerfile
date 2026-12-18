@@ -14,7 +14,8 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @atriumjs/protocol build && pnpm --filter @atriumjs/worker build
 RUN apt-get update \
   && apt-get install -y --no-install-recommends xvfb xauth \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 COPY docker/worker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 ENV NODE_ENV=production
