@@ -21,3 +21,5 @@ services:
     restart: unless-stopped
     # Reaps the Chromium helpers Playwright leaves behind; node as PID 1 never does.
     init: true
+    # Keeps runaway Chromium memory inside this container; the host runs other services.
+    mem_limit: 3g

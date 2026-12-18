@@ -159,10 +159,11 @@ export const sessionBootstrapBodySchema = z
     storageState: z.unknown().optional(),
     cookies: z.array(z.record(z.unknown())).optional(),
     initialUrl: z.string().min(1).optional(),
+    // Capped so a caller cannot make the worker allocate an arbitrarily large page surface.
     viewport: z
       .object({
-        w: z.number().int().positive(),
-        h: z.number().int().positive(),
+        w: z.number().int().positive().max(3840),
+        h: z.number().int().positive().max(2160),
       })
       .optional(),
     clientCertificates: z.array(clientCertificateSchema).optional(),

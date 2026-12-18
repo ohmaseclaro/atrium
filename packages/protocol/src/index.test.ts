@@ -154,3 +154,14 @@ describe("sessionBootstrapBodySchema (clientCertificates)", () => {
     ).toThrow();
   });
 });
+
+describe("sessionBootstrapBodySchema (viewport)", () => {
+  it("accepts a desktop viewport and rejects one past 3840x2160", () => {
+    expect(sessionBootstrapBodySchema.parse({ viewport: { w: 1280, h: 800 } }).viewport).toEqual({
+      w: 1280,
+      h: 800,
+    });
+    expect(() => sessionBootstrapBodySchema.parse({ viewport: { w: 20000, h: 800 } })).toThrow();
+    expect(() => sessionBootstrapBodySchema.parse({ viewport: { w: 1280, h: 20000 } })).toThrow();
+  });
+});
