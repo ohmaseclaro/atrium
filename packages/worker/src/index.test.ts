@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
   GitHubDemoError,
+  guardNavigations,
   internalPath,
   readGitHubIdentity,
   starDemoRepo,
@@ -117,6 +118,66 @@ describe.skipIf(!existsSync(chromium.executablePath()))("live session teardown",
   }, 60_000);
 });
 
+describe.skipIf(!existsSync(chromium.executablePath()))("multi-tab session teardown", () => {
+  it("ends a session that opened a second tab without an unhandled rejection", async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (e: unknown) => rejections.push(e);
+    process.on("unhandledRejection", onRejection);
+    const page = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(`<button style="position:fixed;inset:0" onclick="window.open('/x')">open</button>`);
+    });
+    await new Promise<void>((resolve) => page.listen(0, "127.0.0.1", resolve));
+    const pagePort = (page.address() as AddressInfo).port;
+    const secret = "tabs-secret";
+    const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
+    const srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+    const base = `http://127.0.0.1:${srv.port}`;
+    try {
+      await fetch(`${base}/internal/session/s2/bootstrap`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ initialUrl: `http://127.0.0.1:${pagePort}/` }),
+      });
+      await fetch(`${base}/internal/session/s2/control`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ holder: "human" }),
+      });
+      const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("s2")}`, {
+        headers: auth,
+      });
+      const closed = new Promise<void>((resolve) => ws.on("close", () => resolve()));
+      const twoTabs = new Promise<void>((resolve) =>
+        ws.on("message", (d, isBinary) => {
+          if (isBinary) return;
+          const m = JSON.parse(d.toString()) as { t: string; tabs?: unknown[] };
+          if (m.t === "hello") {
+            for (const type of ["down", "up"]) {
+              ws.send(
+                JSON.stringify({ t: "input", kind: "mouse", payload: { type, x: 50, y: 50 } }),
+              );
+            }
+          }
+          if (m.t === "tabs" && m.tabs?.length === 2) resolve();
+        }),
+      );
+      await twoTabs;
+      await fetch(`${base}/internal/session/s2/pending-bootstrap`, {
+        method: "DELETE",
+        headers: auth,
+      });
+      await closed;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+      await srv.close();
+      page.close();
+    }
+  }, 60_000);
+});
+
 describe("GitHub demo routes", () => {
   it("are not served unless enabled, and unknown paths are 404 instead of a health reply", async () => {
     const srv = await startWorkerServer({ port: 0, sharedSecret: "s", dryRun: true });
@@ -195,5 +256,73 @@ describe.skipIf(!existsSync(chromium.executablePath()))("GitHub demo page automa
     await expect(starDemoRepo(page, origin)).rejects.toMatchObject({
       code: "github_not_signed_in",
     });
+  });
+});
+
+describe.skipIf(!existsSync(chromium.executablePath()))("navigation guard", () => {
+  let server: Server;
+  let port = 0;
+  const hits: string[] = [];
+  let browser: Browser;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      hits.push(`${req.headers.host}${req.url}`);
+      if (req.url === "/redirect") {
+        res.writeHead(302, { location: `http://localhost:${port}/elsewhere` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(
+        `<title>${req.url}</title>` +
+          `<a id="off" href="http://localhost:${port}/elsewhere">off</a>` +
+          `<a id="on" href="/next">on</a>` +
+          `<a id="redir" href="/redirect">redirect</a>` +
+          `<a id="popup" target="_blank" href="http://localhost:${port}/popup">popup</a>`,
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    port = (server.address() as AddressInfo).port;
+    browser = await chromium.launch({ headless: true });
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    server?.close();
+  });
+
+  const openGuarded = async () => {
+    const context = await browser.newContext();
+    await guardNavigations(context, [`http://127.0.0.1:${port}/*`]);
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${port}/start`);
+    return { context, page };
+  };
+
+  it("keeps link clicks inside the allowlist and shows a blocked page instead", async () => {
+    const { context, page } = await openGuarded();
+    await page.click("#on");
+    await page.waitForURL(`http://127.0.0.1:${port}/next`);
+    await page.click("#off");
+    await page.getByText("This page is outside this session").waitFor();
+    expect(hits).not.toContain(`localhost:${port}/elsewhere`);
+    await context.close();
+  });
+
+  it("blocks a redirect that leaves the allowlist", async () => {
+    const { context, page } = await openGuarded();
+    await page.click("#redir");
+    await page.getByText("This page is outside this session").waitFor();
+    expect(page.url()).toBe(`http://localhost:${port}/elsewhere`);
+    await context.close();
+  });
+
+  it("blocks new tabs that open outside the allowlist", async () => {
+    const { context, page } = await openGuarded();
+    const [popup] = await Promise.all([context.waitForEvent("page"), page.click("#popup")]);
+    await popup.getByText("This page is outside this session").waitFor();
+    expect(hits).not.toContain(`localhost:${port}/popup`);
+    await context.close();
   });
 });

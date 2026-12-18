@@ -24,6 +24,7 @@ import type {
 } from "@atriumjs/protocol";
 import { parseClientMessage, type ServerMessage } from "@atriumjs/protocol";
 import { GitHubDemoError, readGitHubIdentity, starDemoRepo } from "./github-demo.js";
+import { guardNavigations } from "./navigation-guard.js";
 
 export {
   DEMO_REPO,
@@ -32,6 +33,7 @@ export {
   readGitHubIdentity,
   starDemoRepo,
 } from "./github-demo.js";
+export { blockedPageHtml, guardNavigations } from "./navigation-guard.js";
 
 /** Decoded client cert ready to hand to Playwright `newContext({ clientCertificates })`. */
 type ClientCertificateRuntime = {
@@ -113,6 +115,7 @@ type LiveSession = {
   screencastFrameListener?: (payload: ScreencastFramePayload) => Promise<void>;
   /** Persisted across context rebuilds (e.g. `replaceLiveSessionStorage`). */
   clientCertificates?: ClientCertificateRuntime[];
+  urlAllowlist?: string[];
 };
 
 const sessions = new Map<string, LiveSession>();
@@ -157,6 +160,7 @@ type PendingBootstrap = {
   initialUrl?: string;
   viewport?: { width: number; height: number };
   clientCertificates?: ClientCertificate[];
+  urlAllowlist?: string[];
 };
 
 const pendingBootstraps = new Map<string, PendingBootstrap>();
@@ -234,12 +238,16 @@ function parseBootstrapPayload(raw: unknown): PendingBootstrap | null {
     }
     if (valid.length > 0) out.clientCertificates = valid;
   }
+  if (Array.isArray(o.urlAllowlist)) {
+    out.urlAllowlist = o.urlAllowlist.filter((p): p is string => typeof p === "string");
+  }
   if (
     out.storageState === undefined &&
     (out.cookies?.length ?? 0) === 0 &&
     out.initialUrl === undefined &&
     out.viewport === undefined &&
-    (out.clientCertificates?.length ?? 0) === 0
+    (out.clientCertificates?.length ?? 0) === 0 &&
+    out.urlAllowlist === undefined
   ) {
     return null;
   }
@@ -503,7 +511,9 @@ function wireTabPage(live: LiveSession, tabId: string, page: Page): void {
     }
   });
   page.on("close", () => {
-    void onTabPageClosed(live, tabId);
+    // Pages also close while the session or its context is torn down; nothing to switch to then.
+    if (sessions.get(live.sessionId) !== live || live.tabIds.get(tabId) !== page) return;
+    onTabPageClosed(live, tabId).catch((e) => console.warn("[atrium-worker] tab close", e));
   });
 }
 
@@ -545,7 +555,7 @@ async function onNewPageFromContext(live: LiveSession, newPage: Page): Promise<v
 
 function wireContextNewTabListener(live: LiveSession): void {
   live.context.on("page", (p) => {
-    void onNewPageFromContext(live, p);
+    onNewPageFromContext(live, p).catch((e) => console.warn("[atrium-worker] new tab", e));
   });
 }
 
@@ -917,6 +927,7 @@ async function replaceLiveSessionStorage(
       await context.addCookies(payload.cookies as Cookie[]);
     }
   }
+  await guardNavigations(context, live.urlAllowlist);
 
   const page = await context.newPage();
   await page.goto("about:blank", { waitUntil: "domcontentloaded" });
@@ -1190,6 +1201,8 @@ async function attachSessionPipeline(
       }
     }
 
+    await guardNavigations(context, pending?.urlAllowlist);
+
     page = await context.newPage();
     const startUrl = pending?.initialUrl ?? "https://example.com/";
     await page.goto(startUrl, { waitUntil: "domcontentloaded" });
@@ -1211,6 +1224,7 @@ async function attachSessionPipeline(
       screencast,
       frameSeq: 0,
       clientCertificates: decodedCerts,
+      urlAllowlist: pending?.urlAllowlist,
     };
     sessions.set(sessionId, live);
     registerFirstTab(live, page, firstTabId);

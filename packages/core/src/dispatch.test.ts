@@ -196,6 +196,21 @@ describe("dispatchAtrium", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("hands a restrictive urlAllowlist to the worker so in-page navigation is checked too", async () => {
+    const store = newStore();
+    const config: CreateAtriumConfig = {
+      authorize: async () => ({ tenantId: "t", userId: "u" }),
+      policies: { ...basePolicies, urlAllowlist: ["https://github.com/*"] },
+      worker: { dialBase: "ws://127.0.0.1:9", sharedSecret: "s" },
+    };
+    const res = await dispatchAtrium(makeCtx(input("POST", "/sessions", {}), store, config));
+    expect(res.status).toBe(201);
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      urlAllowlist: ["https://github.com/*"],
+    });
+  });
+
   // ----- Fix 4: defaultViewport -----
 
   it("forwards policies.defaultViewport in bootstrap when client sends initialUrl but no viewport", async () => {

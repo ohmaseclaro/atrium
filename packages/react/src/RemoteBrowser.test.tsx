@@ -63,14 +63,12 @@ class FakeWebSocket {
 }
 
 describe("RemoteBrowser", () => {
-  const Original = globalThis.WebSocket;
-
   beforeEach(() => {
     vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
   });
 
   afterEach(() => {
-    vi.stubGlobal("WebSocket", Original);
+    vi.unstubAllGlobals();
   });
 
   it("opens a websocket with token query and renders session metadata", async () => {
@@ -284,6 +282,65 @@ describe("RemoteBrowser", () => {
       ).find((m) => m.kind === "wheel");
       expect(wheel?.payload).toMatchObject({ x: 600, y: 150 });
     });
+  });
+
+  it("turns a finger drag into a remote scroll and a tap into a click", async () => {
+    // jsdom has no PointerEvent; give fireEvent one that carries pointerType/pointerId.
+    class TestPointerEvent extends MouseEvent {
+      pointerType: string;
+      pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerType = init.pointerType ?? "mouse";
+        this.pointerId = init.pointerId ?? 1;
+      }
+    }
+    vi.stubGlobal("PointerEvent", TestPointerEvent);
+    const { container } = render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        interactive
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const canvas = container.querySelector("canvas")!;
+    canvas.width = 800;
+    canvas.height = 600;
+    canvas.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300 }) as DOMRect;
+    await act(async () => {
+      FakeWebSocket.last!.emitMessage({ t: "control", holder: "human", reason: "api" });
+    });
+    const inputs = () =>
+      FakeWebSocket.last!.sent.map(
+        (m) => JSON.parse(m) as { kind?: string; payload?: Record<string, number | string> },
+      ).filter((m) => m.kind === "wheel" || m.kind === "mouse");
+    const finger = { pointerType: "touch", pointerId: 7 };
+
+    await waitFor(() => {
+      FakeWebSocket.last!.sent.length = 0;
+      fireEvent.pointerDown(canvas, { ...finger, clientX: 100, clientY: 200 });
+      fireEvent.pointerMove(canvas, { ...finger, clientX: 100, clientY: 150 });
+      fireEvent.pointerUp(canvas, { ...finger, clientX: 100, clientY: 150 });
+      const sent = inputs();
+      expect(sent.some((m) => m.kind === "mouse")).toBe(false);
+      expect(sent.find((m) => m.kind === "wheel")?.payload).toMatchObject({
+        deltaY: 100,
+        x: 200,
+        y: 400,
+      });
+    });
+
+    FakeWebSocket.last!.sent.length = 0;
+    fireEvent.pointerDown(canvas, { ...finger, clientX: 50, clientY: 60 });
+    fireEvent.pointerUp(canvas, { ...finger, clientX: 52, clientY: 61 });
+    expect(inputs().map((m) => [m.kind, m.payload?.type, m.payload?.x, m.payload?.y])).toEqual([
+      ["mouse", "move", 100, 120],
+      ["mouse", "down", 100, 120],
+      ["mouse", "up", 100, 120],
+    ]);
   });
 
   it("renders an animated loading bar on { t: 'loading', loading: true }", async () => {

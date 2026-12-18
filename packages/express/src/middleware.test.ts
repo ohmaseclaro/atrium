@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import express, { type Request } from "express";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { atrium, viewerStreamMatch } from "./middleware.js";
 
@@ -168,6 +168,11 @@ describe("atrium control and navigate", () => {
   });
 
   it("rejects navigate when URL not allowlisted", async () => {
+    // A restrictive allowlist is handed to the worker at bootstrap.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
     const app = express();
     const { router } = atrium({
       authorize: async () => ({ tenantId: "t", userId: "u" }),
@@ -188,6 +193,7 @@ describe("atrium control and navigate", () => {
       .post(`/atrium/sessions/${created.body.sessionId}/navigate`)
       .send({ url: "https://evil.test/" })
       .expect(400);
+    vi.unstubAllGlobals();
   });
 });
 

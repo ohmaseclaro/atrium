@@ -548,19 +548,42 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         return { x: nx * viewport.w, y: ny * viewport.h };
       };
 
-      const sendMouse = (type: string, ev: PointerEvent): void => {
+      const sendMouseAt = (
+        type: string,
+        clientX: number,
+        clientY: number,
+        button: number,
+      ): void => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        const mapped = clientToViewport(ev.clientX, ev.clientY);
+        const mapped = clientToViewport(clientX, clientY);
         if (!mapped) return;
         sendWs(ws, {
           t: "input",
           kind: "mouse",
-          payload: { type, x: mapped.x, y: mapped.y, button: ev.button },
+          payload: { type, x: mapped.x, y: mapped.y, button },
         });
       };
+      const sendMouse = (type: string, ev: PointerEvent): void =>
+        sendMouseAt(type, ev.clientX, ev.clientY, ev.button);
+
+      // A finger drag scrolls the remote page (wheel at the finger); a tap is a click.
+      // Mouse and pen keep sending raw pointer events.
+      const TAP_SLOP_PX = 10;
+      let touch: {
+        id: number;
+        x: number;
+        y: number;
+        lastX: number;
+        lastY: number;
+        scrolling: boolean;
+      } | null = null;
 
       const onPointerDown = (ev: PointerEvent): void => {
-        canvas.setPointerCapture(ev.pointerId);
+        try {
+          canvas.setPointerCapture(ev.pointerId);
+        } catch {
+          /* ignore */
+        }
         // Make sure subsequent key chords (Cmd/Ctrl+V, etc.) target the canvas.
         // Without focus, keydown listeners on the canvas never fire.
         try {
@@ -568,10 +591,32 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         } catch {
           canvas.focus();
         }
+        if (ev.pointerType === "touch") {
+          if (!touch) {
+            touch = {
+              id: ev.pointerId,
+              x: ev.clientX,
+              y: ev.clientY,
+              lastX: ev.clientX,
+              lastY: ev.clientY,
+              scrolling: false,
+            };
+          }
+          return;
+        }
         sendMouse("down", ev);
       };
       const onPointerUp = (ev: PointerEvent): void => {
-        sendMouse("up", ev);
+        if (ev.pointerType === "touch") {
+          if (touch?.id === ev.pointerId && !touch.scrolling) {
+            sendMouseAt("move", touch.x, touch.y, 0);
+            sendMouseAt("down", touch.x, touch.y, 0);
+            sendMouseAt("up", touch.x, touch.y, 0);
+          }
+          if (touch?.id === ev.pointerId) touch = null;
+        } else {
+          sendMouse("up", ev);
+        }
         try {
           canvas.releasePointerCapture(ev.pointerId);
         } catch {
@@ -579,7 +624,31 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         }
       };
       const onPointerMove = (ev: PointerEvent): void => {
-        sendMouse("move", ev);
+        if (ev.pointerType !== "touch") {
+          sendMouse("move", ev);
+          return;
+        }
+        if (!touch || touch.id !== ev.pointerId || ws.readyState !== WebSocket.OPEN) return;
+        if (
+          !touch.scrolling &&
+          Math.hypot(ev.clientX - touch.x, ev.clientY - touch.y) < TAP_SLOP_PX
+        ) {
+          return;
+        }
+        touch.scrolling = true;
+        const rect = canvas.getBoundingClientRect();
+        const at = clientToViewport(touch.x, touch.y);
+        sendWs(ws, {
+          t: "input",
+          kind: "wheel",
+          payload: {
+            deltaX: (touch.lastX - ev.clientX) * (viewport.w / Math.max(rect.width, 1)),
+            deltaY: (touch.lastY - ev.clientY) * (viewport.h / Math.max(rect.height, 1)),
+            ...(at ? { x: at.x, y: at.y } : {}),
+          },
+        });
+        touch.lastX = ev.clientX;
+        touch.lastY = ev.clientY;
       };
       const onWheel = (ev: WheelEvent): void => {
         if (ws.readyState !== WebSocket.OPEN) return;
@@ -740,6 +809,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       };
 
       const onPointerCancel = (): void => {
+        touch = null;
         releaseAllModifiers();
       };
 

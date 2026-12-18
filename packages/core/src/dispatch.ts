@@ -157,7 +157,8 @@ export async function dispatchAtrium(ctx: DispatchCtx): Promise<Response> {
       (b.cookies?.length ?? 0) > 0 ||
       (b.initialUrl !== undefined && b.initialUrl.length > 0) ||
       b.viewport !== undefined ||
-      (b.clientCertificates?.length ?? 0) > 0;
+      (b.clientCertificates?.length ?? 0) > 0 ||
+      !ctx.policies.urlAllowlist.includes("*");
 
     const record = store.createSession(principal);
 
@@ -168,6 +169,9 @@ export async function dispatchAtrium(ctx: DispatchCtx): Promise<Response> {
       if (b.initialUrl !== undefined) payload.initialUrl = b.initialUrl;
       if (effectiveViewport !== undefined) payload.viewport = effectiveViewport;
       if (b.clientCertificates !== undefined) payload.clientCertificates = b.clientCertificates;
+      if (!ctx.policies.urlAllowlist.includes("*")) {
+        payload.urlAllowlist = ctx.policies.urlAllowlist;
+      }
 
       const r = await workerInternalFetch(
         ctx.workerDialBase,

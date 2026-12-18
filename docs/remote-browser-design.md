@@ -736,7 +736,7 @@ Out of scope: nation-state attackers with kernel exploits; insider threats with 
 
 ### 10.5 URL allowlist
 
-Optional but strongly recommended for production deployments doing credential collection. The host app declares `policies.urlAllowlist`. Server-driven `navigate` is enforced; user-typed URLs in the toolbar are also checked. This is your defense against phishing via a compromised initial URL: even if an attacker convinces the host app to spawn a session pointing at `evil.com`, the user's credentials don't reach `accounts.google.com` — but they don't reach `evil.com` either if the allowlist is set right.
+Optional but strongly recommended for production deployments doing credential collection. The host app declares `policies.urlAllowlist`. Server-driven `navigate` and the initial URL are checked, and the worker blocks any top-level navigation off the list inside the browser (link clicks, scripts, redirects, new tabs) with a local "blocked" page. Iframes are not checked. This is your defense against phishing via a compromised initial URL: even if an attacker convinces the host app to spawn a session pointing at `evil.com`, the user's credentials don't reach `accounts.google.com` — but they don't reach `evil.com` either if the allowlist is set right.
 
 Note: allowlisting cannot prevent an authenticated user from being redirected mid-flow. This is fundamental — the page itself can navigate and we can only block top-level navigations server-side, not arbitrary in-page mutations. Pair allowlisting with timing limits and human review of cookies before they're persisted.
 
