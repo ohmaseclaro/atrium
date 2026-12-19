@@ -756,7 +756,7 @@ async function wireWebAuthnGate(live: LiveSession): Promise<void> {
       return notifyWebAuthnAttempt(live, payload);
     })
     .catch(() => undefined);
-  await live.context.addInitScript({ content: WEBAUTHN_INIT_SCRIPT });
+  await addPageScript(live, WEBAUTHN_INIT_SCRIPT);
 }
 
 /**

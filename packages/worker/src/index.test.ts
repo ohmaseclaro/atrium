@@ -332,6 +332,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
   const secret = "phone-secret";
   const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
   let srv: Awaited<ReturnType<typeof startWorkerServer>>;
+  let site: Server;
   let ws: WebSocket;
   const json: Record<string, unknown>[] = [];
   const frames: Buffer[] = [];
@@ -362,12 +363,16 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
       `<input type="password" style="position:absolute;left:20px;top:200px;width:200px;height:30px">` +
       `<input type="checkbox" style="position:absolute;left:20px;top:300px">` +
       `<select style="position:absolute;left:20px;top:400px;width:200px;height:30px">` +
-      `<option>Alpha</option><option disabled>Beta</option><option>Gamma</option></select>`;
+      `<option>Alpha</option><option disabled>Beta</option><option>Gamma</option></select>` +
+      `<button onclick="navigator.credentials.get({publicKey:{challenge:new Uint8Array(8)}}).catch(()=>{})" style="position:absolute;left:20px;top:500px;width:100px;height:30px">passkey</button>`;
+    // Served from localhost rather than a data: URL, so the page is a secure context.
+    site = createServer((_req, res) => res.setHeader("content-type", "text/html").end(html));
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
     await fetch(`${base}/internal/session/p1/bootstrap`, {
       method: "POST",
       headers: auth,
       body: JSON.stringify({
-        initialUrl: `data:text/html,${encodeURIComponent(html)}`,
+        initialUrl: `http://127.0.0.1:${(site.address() as AddressInfo).port}/`,
         viewport: { w: 390, h: 700 },
         deviceScaleFactor: 2,
       }),
@@ -391,6 +396,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
   afterAll(async () => {
     ws?.close();
     await srv?.close();
+    site?.close();
   });
 
   it("renders at the requested size and device scale factor", async () => {
@@ -427,6 +433,13 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
     send({ t: "select_choose", index: 2 });
     clickSelect();
     await until(() => json.find((m) => m.t === "select_open" && m.selected === 2));
+  });
+
+  it("turns away a passkey on the page the session started on", async () => {
+    for (const type of ["down", "up"]) {
+      send({ t: "input", kind: "mouse", payload: { type, x: 60, y: 515 } });
+    }
+    expect(await until(() => lastOf("webauthn_required"))).toMatchObject({ ceremony: "get" });
   });
 
   it("types only the final text of an IME composition, as key presses", async () => {
