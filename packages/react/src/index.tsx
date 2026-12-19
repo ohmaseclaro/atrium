@@ -273,6 +273,11 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
     const connectRef = useRef<() => void>(() => undefined);
     /** Reconnects gave up; the viewer offers a Reconnect button. */
     const [connectionLost, setConnectionLost] = useState(false);
+    /** Options of the native `<select>` the user clicked; the viewer draws its list. */
+    const [selectList, setSelectList] = useState<{
+      options: { label: string; disabled: boolean }[];
+      selected: number;
+    } | null>(null);
 
     const connect = useCallback(() => {
       const url = new URL(props.wsUrl);
@@ -349,8 +354,12 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
             if (msg.t === "editables") {
               editablesRef.current = msg.rects;
             }
+            if (msg.t === "select_open") {
+              setSelectList({ options: msg.options, selected: msg.selected });
+            }
             if (msg.t === "control") {
               setHolder(msg.holder);
+              if (msg.holder !== "human") setSelectList(null);
               onControlChangeRef.current?.(msg.holder);
             }
             if (msg.t === "viewport") {
@@ -516,6 +525,15 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       markIntentionalClose(wsRef.current);
       connect();
     }, [connect]);
+
+    /** Closes the drawn `<select>` list; a non-negative index picks that option remotely. */
+    const closeSelectList = (index: number): void => {
+      setSelectList(null);
+      const ws = wsRef.current;
+      if (index >= 0 && ws?.readyState === WebSocket.OPEN)
+        sendWs(ws, { t: "select_choose", index });
+      canvasRef.current?.focus();
+    };
 
     /** Skip the rest of the backoff wait. */
     const retryNow = useCallback(() => {
@@ -1229,6 +1247,69 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
               <button type="button" onClick={retryNow} style={overlayButtonStyle}>
                 Retry now
               </button>
+            </div>
+          ) : null}
+          {selectList && holder === "human" ? (
+            <div
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) closeSelectList(-1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") closeSelectList(-1);
+              }}
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 7,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "rgba(0,0,0,0.35)",
+              }}
+            >
+              <div
+                role="listbox"
+                aria-label="Choose an option"
+                style={{
+                  background: "#fff",
+                  color: "#111827",
+                  borderRadius: 8,
+                  padding: 4,
+                  minWidth: 200,
+                  maxWidth: "90%",
+                  maxHeight: "70%",
+                  overflowY: "auto",
+                  fontSize: 15,
+                  fontFamily: "system-ui, sans-serif",
+                  boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
+                }}
+              >
+                {selectList.options.map((o, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    role="option"
+                    aria-selected={i === selectList.selected}
+                    disabled={o.disabled}
+                    autoFocus={i === Math.max(0, selectList.selected)}
+                    onClick={() => closeSelectList(i)}
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      textAlign: "left",
+                      padding: "8px 12px",
+                      border: 0,
+                      borderRadius: 6,
+                      background: i === selectList.selected ? "#e5e7eb" : "transparent",
+                      color: o.disabled ? "#9ca3af" : "inherit",
+                      font: "inherit",
+                      cursor: o.disabled ? "default" : "pointer",
+                    }}
+                  >
+                    {o.label || "\u00a0"}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
           {connectionLost ? (

@@ -243,6 +243,41 @@ describe("RemoteBrowser", () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith(new Error("nothing_selected")));
   });
 
+  it("draws a remote select's options and sends the choice", async () => {
+    render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        interactive
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const ws = FakeWebSocket.last!;
+    act(() => ws.emitMessage({ t: "control", holder: "human" }));
+    const open = {
+      t: "select_open",
+      options: [
+        { label: "Alpha", disabled: false },
+        { label: "Beta", disabled: true },
+        { label: "Gamma", disabled: false },
+      ],
+      selected: 0,
+    };
+    act(() => ws.emitMessage(open));
+    expect(screen.getByRole("option", { name: "Alpha" })).toHaveFocus();
+    expect(screen.getByRole("option", { name: "Beta" })).toBeDisabled();
+    ws.sent.length = 0;
+    fireEvent.click(screen.getByRole("option", { name: "Gamma" }));
+    expect(ws.sent).toEqual([JSON.stringify({ t: "select_choose", index: 2 })]);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+    act(() => ws.emitMessage(open));
+    fireEvent.keyDown(screen.getByRole("option", { name: "Alpha" }), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(ws.sent).toHaveLength(1);
+  });
+
   it("fullScreen shows an exit control bar", async () => {
     render(
       <RemoteBrowser

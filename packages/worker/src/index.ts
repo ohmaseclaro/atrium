@@ -7,6 +7,7 @@ import type {
   BrowserContextOptions,
   CDPSession,
   Cookie,
+  Frame,
   Page,
 } from "playwright";
 import { WebSocket, WebSocketServer } from "ws";
@@ -121,6 +122,8 @@ type LiveSession = {
   viewportOverride?: { width: number; height: number };
   /** Inputs and resizes run in arrival order, so a tap lands before the text typed after it. */
   inputChain?: Promise<void>;
+  /** Frame of the `<select>` the viewer is choosing for; see `wireSelectPicker`. */
+  selectFrame?: Frame;
   /** Set by `watch_editables`; JSON of the last `editables` sent, to skip repeats. */
   editables?: { last: string; timer?: ReturnType<typeof setTimeout> };
 };
@@ -325,6 +328,17 @@ async function deletePageSelection(page: Page): Promise<void> {
 async function dispatchClientInput(live: LiveSession, msg: ClientMessage): Promise<void> {
   if (live.control.holder !== "human") return;
   const page = live.page;
+  if (msg.t === "select_choose") {
+    const frame = live.selectFrame;
+    live.selectFrame = undefined;
+    await frame
+      ?.evaluate(
+        (i) => (window as { __atriumSelectChoose?: (i: number) => void }).__atriumSelectChoose?.(i),
+        msg.index,
+      )
+      .catch(() => undefined);
+    return;
+  }
   if (msg.t === "input" && msg.kind === "mouse") {
     const p = msg.payload;
     const type = String(p.type ?? "");
@@ -745,6 +759,69 @@ async function wireWebAuthnGate(live: LiveSession): Promise<void> {
   await live.context.addInitScript({ content: WEBAUTHN_INIT_SCRIPT });
 }
 
+/**
+ * A native `<select>` list opens in its own window, which the screencast never shows, so a click on
+ * one is kept from opening it and the viewer is sent the options to draw instead.
+ */
+const SELECT_INIT_SCRIPT = `
+(() => {
+  if (window.__atriumSelectChoose) return;
+  let pending = null;
+  window.addEventListener("mousedown", (e) => {
+    const s = e.target instanceof Element ? e.target.closest("select") : null;
+    if (!s || s.multiple || s.size > 1 || s.disabled || e.button !== 0) return;
+    e.preventDefault();
+    s.focus();
+    pending = s;
+    const open = window.__atriumSelectOpen;
+    if (typeof open !== "function") return;
+    open({
+      options: Array.from(s.options, (o) => ({ label: o.label, disabled: o.disabled })),
+      selected: s.selectedIndex,
+    }).catch(() => {});
+  }, true);
+  Object.defineProperty(window, "__atriumSelectChoose", {
+    value: (i) => {
+      const s = pending;
+      pending = null;
+      const o = s && s.isConnected ? s.options[i] : null;
+      if (!o || o.disabled || s.selectedIndex === i) return;
+      s.selectedIndex = i;
+      s.dispatchEvent(new Event("input", { bubbles: true }));
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+  });
+})();
+`;
+
+async function wireSelectPicker(live: LiveSession): Promise<void> {
+  await live.context
+    .exposeBinding("__atriumSelectOpen", (source, payload: unknown) => {
+      if (live.control.holder !== "human" || source.page !== live.page) return;
+      const p = (payload ?? {}) as { options?: unknown; selected?: unknown };
+      if (!Array.isArray(p.options)) return;
+      live.selectFrame = source.frame;
+      sendJson(live.sink, {
+        t: "select_open",
+        options: p.options.slice(0, 1000).map((o: { label?: unknown; disabled?: unknown }) => ({
+          label: String(o?.label ?? "").slice(0, 200),
+          disabled: o?.disabled === true,
+        })),
+        selected: typeof p.selected === "number" ? p.selected : -1,
+      });
+    })
+    .catch(() => undefined);
+  await addPageScript(live, SELECT_INIT_SCRIPT);
+}
+
+/** Runs `content` in every document from now on, and in the ones already open. */
+async function addPageScript(live: LiveSession, content: string): Promise<void> {
+  await live.context.addInitScript({ content });
+  for (const page of live.context.pages()) {
+    for (const frame of page.frames()) await frame.evaluate(content).catch(() => undefined);
+  }
+}
+
 function registerFirstTab(live: LiveSession, page: Page, tabId: string): void {
   live.tabIds.set(tabId, page);
   live.pageToTabId.set(page, tabId);
@@ -1051,6 +1128,7 @@ async function replaceLiveSessionStorage(
   live.screencast = { quality: 70, everyNthFrame: 1 };
   wireContextNewTabListener(live);
   await wireWebAuthnGate(live);
+  await wireSelectPicker(live);
 
   await startScreencastPipeline(live);
   void broadcastTabsState(live);
@@ -1354,6 +1432,7 @@ async function attachSessionPipeline(
     registerFirstTab(live, page, firstTabId);
     wireContextNewTabListener(live);
     await wireWebAuthnGate(live);
+    await wireSelectPicker(live);
 
     await startScreencastPipeline(live);
 

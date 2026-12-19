@@ -58,6 +58,15 @@ export const serverMessageSchema = z.discriminatedUnion("t", [
       z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number(), kind: z.string() }),
     ),
   }),
+  /**
+   * A human clicked a native `<select>`. Its list never shows in the screencast, so the viewer draws
+   * the options and answers with `select_choose`.
+   */
+  z.object({
+    t: z.literal("select_open"),
+    options: z.array(z.object({ label: z.string(), disabled: z.boolean() })),
+    selected: z.number(),
+  }),
   z.object({
     t: z.literal("tabs"),
     tabs: z.array(
@@ -115,6 +124,7 @@ export const clientMessageSchema = z.union([
   /** Resize the remote page to the viewer's stage (worker clamps it). */
   z.object({ t: z.literal("resize"), w: z.number(), h: z.number() }),
   z.object({ t: z.literal("watch_editables") }),
+  z.object({ t: z.literal("select_choose"), index: z.number().int() }),
   z.object({ t: z.literal("navigate"), url: z.string() }),
   z.object({ t: z.literal("back") }),
   z.object({ t: z.literal("forward") }),

@@ -360,7 +360,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
       // Upper-cases on keyup, so the test can tell key presses from inserted text.
       `<input id="u" onkeyup="if(!event.ctrlKey&&!event.metaKey)this.value=this.value.toUpperCase()" style="position:absolute;left:20px;top:100px;width:200px;height:30px">` +
       `<input type="password" style="position:absolute;left:20px;top:200px;width:200px;height:30px">` +
-      `<input type="checkbox" style="position:absolute;left:20px;top:300px">`;
+      `<input type="checkbox" style="position:absolute;left:20px;top:300px">` +
+      `<select style="position:absolute;left:20px;top:400px;width:200px;height:30px">` +
+      `<option>Alpha</option><option disabled>Beta</option><option>Gamma</option></select>`;
     await fetch(`${base}/internal/session/p1/bootstrap`, {
       method: "POST",
       headers: auth,
@@ -404,6 +406,27 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
     };
     expect(msg.rects.map((r) => r.kind)).toEqual(["text", "password"]);
     expect(msg.rects[0]).toMatchObject({ x: 20, y: 100, w: 200, h: 30 });
+  });
+
+  it("draws a clicked select in the viewer and applies the choice", async () => {
+    const clickSelect = () => {
+      for (const type of ["down", "up"]) {
+        send({ t: "input", kind: "mouse", payload: { type, x: 60, y: 415 } });
+      }
+    };
+    clickSelect();
+    expect(await until(() => lastOf("select_open"))).toEqual({
+      t: "select_open",
+      options: [
+        { label: "Alpha", disabled: false },
+        { label: "Beta", disabled: true },
+        { label: "Gamma", disabled: false },
+      ],
+      selected: 0,
+    });
+    send({ t: "select_choose", index: 2 });
+    clickSelect();
+    await until(() => json.find((m) => m.t === "select_open" && m.selected === 2));
   });
 
   it("types only the final text of an IME composition, as key presses", async () => {
