@@ -532,7 +532,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       const ws = wsRef.current;
       if (index >= 0 && ws?.readyState === WebSocket.OPEN)
         sendWs(ws, { t: "select_choose", index });
-      canvasRef.current?.focus();
+      canvasRef.current?.focus({ preventScroll: true });
     };
 
     /** Skip the rest of the backoff wait. */

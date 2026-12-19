@@ -268,9 +268,12 @@ describe("RemoteBrowser", () => {
     expect(screen.getByRole("option", { name: "Alpha" })).toHaveFocus();
     expect(screen.getByRole("option", { name: "Beta" })).toBeDisabled();
     ws.sent.length = 0;
+    const focus = vi.spyOn(HTMLCanvasElement.prototype, "focus");
     fireEvent.click(screen.getByRole("option", { name: "Gamma" }));
     expect(ws.sent).toEqual([JSON.stringify({ t: "select_choose", index: 2 })]);
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    focus.mockRestore();
 
     act(() => ws.emitMessage(open));
     fireEvent.keyDown(screen.getByRole("option", { name: "Alpha" }), { key: "Escape" });
