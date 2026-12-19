@@ -89,7 +89,22 @@ The viewer shows a brief non-blocking **toast** (`role="status"`) when a site at
 
 - A finger drag scrolls the remote page and a tap clicks.
 - On touch screens the viewer asks the worker where the page's text fields are. A tap on one focuses a hidden field (`aria-label="Remote keyboard input"`) in the same gesture, so the phone opens its keyboard; typed text, Backspace and Enter go to the remote field. A password field gets the secure keyboard. Fields inside iframes or shadow roots are not detected.
+- The hidden field always holds one invisible character, so Backspace works on Android keyboards that send no key event in an empty field. Swipe typing, dictation and autofill arrive too. Short text reaches the page as real key presses; long text (over 32 characters) is inserted in one go.
 - `fitViewport` resizes the remote page to the stream area. Pair it with `fullScreen`, and start the session with `viewport` and `deviceScaleFactor: 2` in the `POST /sessions` body so a phone gets a sharp, phone-width page from the first frame.
+
+### Connection
+
+- A dropped connection retries with backoff (0.5 s doubling to 30 s, 24 tries) while a **Reconnecting…** pill with **Retry now** shows. Coming back online or returning to the tab retries at once.
+- A connection that hears nothing for 45 s (laptop sleep, Wi-Fi switch) is treated as dropped; the viewer pings every 20 s, so a live link is never that quiet.
+- When the retries run out the viewer shows **Lost the connection to the remote browser.** with a **Reconnect** button, and calls `onTerminated("reconnect_exhausted")`. The `reconnect()` handle method does the same as the button.
+
+### Dropdowns
+
+A native `<select>` list opens in its own window, which the stream never shows. When the user clicks one, the worker keeps it closed and sends its options (`select_open`); the viewer draws them as a list over the stream (`role="listbox"`, "Choose an option") and sends the pick back (`select_choose`). Escape or a click outside closes the list without a change. Multi-selects and list boxes (`size` > 1) draw inside the page and work as before.
+
+### Clipboard
+
+Cmd/Ctrl+C and Cmd/Ctrl+X copy the remote selection to the user's clipboard. The write starts inside the key press and finishes when the worker answers, which is what Safari requires. With nothing selected the write fails and `onError` gets `nothing_selected`. Cmd/Ctrl+V pastes the local clipboard into the remote page.
 
 ### Pointer coordinates
 

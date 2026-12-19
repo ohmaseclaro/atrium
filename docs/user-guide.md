@@ -130,6 +130,8 @@ After **`POST …/sessions`**, you receive **`sessionId`**, **`viewerToken`**, a
 - **`showSessionStatus`** — toggles the small debug line (session id, control holder). Hidden by default when any chrome region is enabled unless you set it explicitly.
 - **`webauthnNotice`** — shows a 6s toast when a site attempts a passkey (which Atrium auto-rejects). Default `true`.
 
+The viewer reconnects on its own after a network drop, at once when the device comes back online, and shows a **Reconnect** button if it gives up. Copy and paste go between the remote page and the user's clipboard, Safari included. A click on a dropdown (`<select>`) shows its options over the stream, since the stream cannot show the native list. On phones a tap on a text field opens the keyboard; Backspace, dictation and autofill reach the remote field.
+
 Full props and wire messages: [`packages/react/README.md`](../packages/react/README.md).
 
 ### Multi-tab behavior
