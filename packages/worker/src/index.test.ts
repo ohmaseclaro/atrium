@@ -357,7 +357,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
     srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
     const base = `http://127.0.0.1:${srv.port}`;
     const html =
-      `<input id="u" style="position:absolute;left:20px;top:100px;width:200px;height:30px">` +
+      // Upper-cases on keyup, so the test can tell key presses from inserted text.
+      `<input id="u" onkeyup="if(!event.ctrlKey&&!event.metaKey)this.value=this.value.toUpperCase()" style="position:absolute;left:20px;top:100px;width:200px;height:30px">` +
       `<input type="password" style="position:absolute;left:20px;top:200px;width:200px;height:30px">` +
       `<input type="checkbox" style="position:absolute;left:20px;top:300px">`;
     await fetch(`${base}/internal/session/p1/bootstrap`, {
@@ -405,22 +406,23 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
     expect(msg.rects[0]).toMatchObject({ x: 20, y: 100, w: 200, h: 30 });
   });
 
-  it("types only the final text of an IME composition", async () => {
+  it("types only the final text of an IME composition, as key presses", async () => {
     for (const type of ["down", "up"]) {
       send({ t: "input", kind: "mouse", payload: { type, x: 60, y: 115 } });
     }
     send({ t: "ime", text: "ab", isComposing: true });
     send({ t: "ime", text: "xyz", isComposing: false });
+    const accel = process.platform === "darwin" ? "Meta" : "Control";
     for (const [type, key] of [
-      ["down", "Control"],
+      ["down", accel],
       ["down", "a"],
       ["up", "a"],
-      ["up", "Control"],
+      ["up", accel],
     ]) {
       send({ t: "input", kind: "key", payload: { type, key } });
     }
     send({ t: "input", kind: "clipboard", payload: { action: "copy" } });
-    expect(await until(() => lastOf("clipboard"))).toMatchObject({ text: "xyz" });
+    expect(await until(() => lastOf("clipboard"))).toMatchObject({ text: "XYZ" });
   });
 
   it("resizes the page to the viewer's stage", async () => {

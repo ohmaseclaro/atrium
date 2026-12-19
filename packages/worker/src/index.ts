@@ -358,7 +358,10 @@ async function dispatchClientInput(live: LiveSession, msg: ClientMessage): Promi
     if (msg.isComposing) return;
     const text = typeof msg.text === "string" ? msg.text : "";
     if (!text) return;
-    await page.keyboard.insertText(text);
+    // Typed characters go out as key presses, so pages that listen for keydown or keyup see
+    // them; long text (a paste, an autofill) is inserted in one go.
+    if (text.length <= 32) await page.keyboard.type(text);
+    else await page.keyboard.insertText(text);
     return;
   }
   if (msg.t === "input" && msg.kind === "clipboard") {

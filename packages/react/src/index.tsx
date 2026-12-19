@@ -154,6 +154,9 @@ const INPUT_MODES: Record<string, "email" | "tel" | "url" | "numeric" | "search"
   search: "search",
 };
 
+/** Zero-width space kept in the hidden keyboard field; see `resetKbd`. */
+const KBD_FILLER = "\u200b";
+
 function sendWs(ws: WebSocket, msg: ClientMessage): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
@@ -661,7 +664,16 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         const rect = canvas.getBoundingClientRect();
         kbd.style.left = `${clientX - rect.left}px`;
         kbd.style.top = `${clientY - rect.top}px`;
+        resetKbd();
         kbd.focus();
+      };
+
+      // The field always holds one invisible character so a phone keyboard has something to
+      // delete: Android sends no key event for Backspace in an empty field.
+      const resetKbd = (): void => {
+        if (!kbd) return;
+        kbd.value = KBD_FILLER;
+        kbd.setSelectionRange(1, 1);
       };
 
       const pressKey = (key: string): void => {
@@ -940,40 +952,33 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         releaseAllModifiers();
       };
 
+      let composing = false;
+      const onCompStart = (): void => {
+        composing = true;
+      };
       const onCompEnd = (e: CompositionEvent): void => {
-        if (kbd) kbd.value = "";
-        if (ws.readyState !== WebSocket.OPEN || !e.data) return;
-        sendWs(ws, { t: "ime", text: e.data, isComposing: false });
+        composing = false;
+        if (e.target === kbd) resetKbd();
+        const text = (e.data ?? "").replaceAll(KBD_FILLER, "");
+        if (ws.readyState !== WebSocket.OPEN || !text) return;
+        sendWs(ws, { t: "ime", text, isComposing: false });
       };
 
-      /** Phone keyboard input. The hidden field stays empty; everything typed is forwarded. */
-      const onBeforeInput = (ev: InputEvent): void => {
+      /**
+       * Phone keyboard input, read from the field's value so dictation, swipe typing and
+       * autofill arrive too. An empty field means the filler was deleted.
+       */
+      const onKbdInput = (): void => {
+        if (!kbd || composing) return;
+        const value = kbd.value;
+        resetKbd();
         if (ws.readyState !== WebSocket.OPEN) return;
-        const text = ev.data ?? ev.dataTransfer?.getData("text/plain") ?? "";
-        switch (ev.inputType) {
-          case "insertText":
-          case "insertReplacementText":
-            ev.preventDefault();
-            if (text) sendWs(ws, { t: "ime", text, isComposing: false });
-            return;
-          case "insertFromPaste":
-            ev.preventDefault();
-            sendPasteText(text);
-            return;
-          case "insertLineBreak":
-          case "insertParagraph":
-            ev.preventDefault();
-            pressKey("Enter");
-            return;
-          case "deleteContentBackward":
-            ev.preventDefault();
-            pressKey("Backspace");
-            return;
-          case "deleteContentForward":
-            ev.preventDefault();
-            pressKey("Delete");
-            return;
+        if (value === "") {
+          pressKey("Backspace");
+          return;
         }
+        const text = value.replaceAll(KBD_FILLER, "").slice(0, maxClipboardChars);
+        if (text) sendWs(ws, { t: "ime", text, isComposing: false });
       };
 
       canvas.addEventListener("pointerdown", onPointerDown);
@@ -985,11 +990,13 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       canvas.addEventListener("contextmenu", onContextMenu);
       canvas.addEventListener("keydown", onKeyDown);
       canvas.addEventListener("keyup", onKeyUp);
+      canvas.addEventListener("compositionstart", onCompStart);
       canvas.addEventListener("compositionend", onCompEnd);
       kbd?.addEventListener("keydown", onKeyDown);
       kbd?.addEventListener("keyup", onKeyUp);
+      kbd?.addEventListener("compositionstart", onCompStart);
       kbd?.addEventListener("compositionend", onCompEnd);
-      kbd?.addEventListener("beforeinput", onBeforeInput);
+      kbd?.addEventListener("input", onKbdInput);
       document.addEventListener("paste", onDocumentPaste, true);
       window.addEventListener("blur", onWinBlur);
       document.addEventListener("visibilitychange", onVis);
@@ -1004,11 +1011,13 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         canvas.removeEventListener("contextmenu", onContextMenu);
         canvas.removeEventListener("keydown", onKeyDown);
         canvas.removeEventListener("keyup", onKeyUp);
+        canvas.removeEventListener("compositionstart", onCompStart);
         canvas.removeEventListener("compositionend", onCompEnd);
         kbd?.removeEventListener("keydown", onKeyDown);
         kbd?.removeEventListener("keyup", onKeyUp);
+        kbd?.removeEventListener("compositionstart", onCompStart);
         kbd?.removeEventListener("compositionend", onCompEnd);
-        kbd?.removeEventListener("beforeinput", onBeforeInput);
+        kbd?.removeEventListener("input", onKbdInput);
         kbd?.blur();
         document.removeEventListener("paste", onDocumentPaste, true);
         window.removeEventListener("blur", onWinBlur);

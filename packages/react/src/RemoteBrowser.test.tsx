@@ -468,17 +468,20 @@ describe("RemoteBrowser", () => {
     });
     expect(kbd.type).toBe("password");
 
+    const filler = "\u200b";
+    expect(kbd.value).toBe(filler);
     ws.sent.length = 0;
-    const typed = new InputEvent("beforeinput", {
-      inputType: "insertText",
-      data: "s3",
-      cancelable: true,
-    });
-    kbd.dispatchEvent(typed);
-    expect(typed.defaultPrevented).toBe(true);
-    kbd.dispatchEvent(
-      new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true }),
-    );
+    const fieldBecomes = (value: string) => {
+      kbd.value = value;
+      fireEvent.input(kbd);
+    };
+    fieldBecomes(`${filler}s3`);
+    expect(kbd.value).toBe(filler);
+    fieldBecomes(""); // the keyboard deleted the filler
+    fieldBecomes("me@example.com"); // autofill replaced the whole value
+    fireEvent.compositionStart(kbd);
+    fieldBecomes(`${filler}にほ`);
+    fireEvent.compositionEnd(kbd, { data: "日本" });
     fireEvent.keyDown(kbd, { key: "Enter", code: "Enter" });
     fireEvent.keyUp(kbd, { key: "Enter", code: "Enter" });
     fireEvent.keyDown(kbd, { key: "x", code: "KeyX" });
@@ -486,9 +489,12 @@ describe("RemoteBrowser", () => {
       { t: "ime", text: "s3", isComposing: false },
       { t: "input", kind: "key", payload: { type: "down", key: "Backspace", code: "" } },
       { t: "input", kind: "key", payload: { type: "up", key: "Backspace", code: "" } },
+      { t: "ime", text: "me@example.com", isComposing: false },
+      { t: "ime", text: "日本", isComposing: false },
       { t: "input", kind: "key", payload: { type: "down", key: "Enter", code: "Enter" } },
       { t: "input", kind: "key", payload: { type: "up", key: "Enter", code: "Enter" } },
     ]);
+    expect(kbd.value).toBe(filler);
 
     tap(20, 280); // outside every field
     expect(document.activeElement).not.toBe(kbd);
