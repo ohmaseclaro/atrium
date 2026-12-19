@@ -266,12 +266,15 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
 
     const sessionEndedRef = useRef(false);
     const connectRef = useRef<() => void>(() => undefined);
+    /** Reconnects gave up; the viewer offers a Reconnect button. */
+    const [connectionLost, setConnectionLost] = useState(false);
 
     const connect = useCallback(() => {
       const url = new URL(props.wsUrl);
       url.searchParams.set("token", props.viewerToken);
       const attempt = reconnectAttemptRef.current;
       setStatusAndNotify(attempt > 0 ? "reconnecting" : "connecting");
+      setConnectionLost(false);
       sessionEndedRef.current = false;
 
       if (attempt === 0) {
@@ -300,8 +303,33 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       const ws = new WebSocket(url.toString());
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
+      let lastHeard = Date.now();
+
+      const retryLater = (): void => {
+        if (pingTimerRef.current) {
+          clearInterval(pingTimerRef.current);
+          pingTimerRef.current = null;
+        }
+        reconnectAttemptRef.current += 1;
+        const n = reconnectAttemptRef.current;
+        if (n > 24) {
+          setStatusAndNotify("ended");
+          setConnectionLost(true);
+          onErrorRef.current?.(new Error("reconnect_exhausted"));
+          onTerminatedRef.current?.("reconnect_exhausted");
+          return;
+        }
+        setStatusAndNotify("reconnecting");
+        const delay = Math.min(30_000, 500 * 2 ** Math.min(n - 1, 8));
+        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = setTimeout(() => {
+          reconnectTimerRef.current = null;
+          connectRef.current();
+        }, delay);
+      };
 
       ws.addEventListener("message", (ev) => {
+        lastHeard = Date.now();
         if (typeof ev.data === "string") {
           try {
             const msg = parseServerMessage(JSON.parse(ev.data));
@@ -426,14 +454,21 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           pingTimerRef.current = null;
         }
         pingTimerRef.current = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            sendWs(ws, { t: "ping" });
+          if (ws.readyState !== WebSocket.OPEN) return;
+          // A dead network (Wi-Fi switch, laptop sleep) can leave the socket open for minutes;
+          // every ping gets a pong, so long silence means the link is gone.
+          if (Date.now() - lastHeard > 45_000) {
+            markIntentionalClose(ws);
+            retryLater();
+            return;
           }
+          sendWs(ws, { t: "ping" });
         }, 20_000);
       });
 
       ws.addEventListener("close", (ev) => {
-        if (pingTimerRef.current) {
+        // A replaced socket can close long after its successor started pinging.
+        if (wsRef.current === ws && pingTimerRef.current) {
           clearInterval(pingTimerRef.current);
           pingTimerRef.current = null;
         }
@@ -453,20 +488,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           onTerminatedRef.current?.("invalid_token");
           return;
         }
-        reconnectAttemptRef.current += 1;
-        const n = reconnectAttemptRef.current;
-        if (n > 24) {
-          setStatusAndNotify("ended");
-          onErrorRef.current?.(new Error("reconnect_exhausted"));
-          onTerminatedRef.current?.("reconnect_exhausted");
-          return;
-        }
-        const delay = Math.min(30_000, 500 * 2 ** Math.min(n - 1, 8));
-        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = setTimeout(() => {
-          reconnectTimerRef.current = null;
-          connectRef.current();
-        }, delay);
+        retryLater();
       });
     }, [props.viewerToken, props.wsUrl, setStatusAndNotify]);
 
@@ -474,22 +496,44 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       connectRef.current = connect;
     }, [connect]);
 
+    const restart = useCallback(() => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      reconnectAttemptRef.current = 0;
+      sessionEndedRef.current = false;
+      // Tag the OLD socket as intentional so its `close` handler skips backoff.
+      // The NEW socket from `connect()` does NOT carry the flag, so a real failure
+      // on it triggers backoff as expected.
+      markIntentionalClose(wsRef.current);
+      connect();
+    }, [connect]);
+
+    /** Skip the rest of the backoff wait. */
+    const retryNow = useCallback(() => {
+      if (!reconnectTimerRef.current) return;
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+      connectRef.current();
+    }, []);
+
+    useEffect(() => {
+      const onVisible = (): void => {
+        if (document.visibilityState === "visible") retryNow();
+      };
+      window.addEventListener("online", retryNow);
+      document.addEventListener("visibilitychange", onVisible);
+      return () => {
+        window.removeEventListener("online", retryNow);
+        document.removeEventListener("visibilitychange", onVisible);
+      };
+    }, [retryNow]);
+
     useImperativeHandle(
       ref,
       () => ({
-        reconnect: () => {
-          if (reconnectTimerRef.current) {
-            clearTimeout(reconnectTimerRef.current);
-            reconnectTimerRef.current = null;
-          }
-          reconnectAttemptRef.current = 0;
-          sessionEndedRef.current = false;
-          // Tag the OLD socket as intentional so its `close` handler skips backoff.
-          // The NEW socket from `connect()` does NOT carry the flag, so a real failure
-          // on it triggers backoff as expected.
-          markIntentionalClose(wsRef.current);
-          connect();
-        },
+        reconnect: restart,
         navigate: (url: string) => {
           const ws = wsRef.current;
           if (!ws) return;
@@ -521,7 +565,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           sendWs(ws, { t: "release_control" });
         },
       }),
-      [connect],
+      [restart],
     );
 
     useEffect(() => {
@@ -1145,9 +1189,39 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
                 borderRadius: 8,
                 fontSize: 12,
                 fontFamily: "system-ui, sans-serif",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
               }}
             >
               Reconnecting…
+              <button type="button" onClick={retryNow} style={overlayButtonStyle}>
+                Retry now
+              </button>
+            </div>
+          ) : null}
+          {connectionLost ? (
+            <div
+              role="alert"
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 6,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 12,
+                background: "rgba(11,13,18,0.85)",
+                color: "#e5e7eb",
+                fontSize: 14,
+                fontFamily: "system-ui, sans-serif",
+              }}
+            >
+              Lost the connection to the remote browser.
+              <button type="button" onClick={restart} style={overlayButtonStyle}>
+                Reconnect
+              </button>
             </div>
           ) : null}
           {props.connectingOverlay !== "none" &&
@@ -1698,6 +1772,16 @@ export function useRemoteBrowserSession(initial: {
   // see a fresh array identity every render.
   return useMemo(() => [s, patch], [s, patch]);
 }
+
+const overlayButtonStyle: CSSProperties = {
+  border: "1px solid rgba(255,255,255,0.25)",
+  background: "rgba(255,255,255,0.1)",
+  color: "inherit",
+  borderRadius: 6,
+  padding: "3px 10px",
+  font: "inherit",
+  cursor: "pointer",
+};
 
 const navBtnStyle: CSSProperties = {
   width: 28,

@@ -9,6 +9,8 @@ type Listener = (ev: Event) => void;
 class FakeWebSocket {
   static lastUrl = "";
   static last: FakeWebSocket | null = null;
+  /** New sockets fail at once instead of saying hello. */
+  static refuse = false;
   static OPEN = 1;
   binaryType: BinaryType = "arraybuffer";
   readyState = 1;
@@ -19,6 +21,10 @@ class FakeWebSocket {
     FakeWebSocket.lastUrl = url;
     FakeWebSocket.last = this;
     queueMicrotask(() => {
+      if (FakeWebSocket.refuse) {
+        this.dispatch("close", new Event("close"));
+        return;
+      }
       this.dispatch("open", new Event("open"));
       this.dispatch(
         "message",
@@ -125,6 +131,78 @@ describe("RemoteBrowser", () => {
     expect(onTerminated).toHaveBeenCalledWith("invalid_token");
     await new Promise((r) => setTimeout(r, 700));
     expect(FakeWebSocket.last).toBe(first);
+  });
+
+  it("retries at once when the network comes back", async () => {
+    render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+      />,
+    );
+    await waitFor(() => expect(screen.getByText(/control: agent — live/)).toBeInTheDocument());
+    const first = FakeWebSocket.last;
+    act(() => first?.close());
+    expect(screen.getByRole("button", { name: "Retry now" })).toBeInTheDocument();
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(FakeWebSocket.last).not.toBe(first);
+  });
+
+  it("drops a connection that has gone silent", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    try {
+      render(
+        <RemoteBrowser
+          sessionId="sid"
+          viewerToken="tok"
+          wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        />,
+      );
+      await act(async () => {});
+      const first = FakeWebSocket.last!;
+      act(() => vi.advanceTimersByTime(40_000));
+      expect(first.sent.filter((m) => m === '{"t":"ping"}')).toHaveLength(2);
+      act(() => vi.advanceTimersByTime(20_000));
+      expect(screen.getByRole("button", { name: "Retry now" })).toBeInTheDocument();
+      await act(() => new Promise((r) => setTimeout(r, 600)));
+      expect(FakeWebSocket.last).not.toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers a Reconnect button once automatic retries give up", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
+    const onTerminated = vi.fn();
+    try {
+      render(
+        <RemoteBrowser
+          sessionId="sid"
+          viewerToken="tok"
+          wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+          onTerminated={onTerminated}
+        />,
+      );
+      await act(async () => {});
+      FakeWebSocket.refuse = true;
+      act(() => FakeWebSocket.last?.close());
+      for (let i = 0; i < 30 && !onTerminated.mock.calls.length; i++) {
+        await act(() => vi.advanceTimersByTimeAsync(30_000));
+      }
+      expect(onTerminated).toHaveBeenCalledWith("reconnect_exhausted");
+      expect(screen.getByRole("alert")).toHaveTextContent("Lost the connection");
+      FakeWebSocket.refuse = false;
+      fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+      await act(async () => {});
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText(/control: agent — live/)).toBeInTheDocument();
+    } finally {
+      FakeWebSocket.refuse = false;
+      vi.useRealTimers();
+    }
   });
 
   it("fullScreen shows an exit control bar", async () => {
