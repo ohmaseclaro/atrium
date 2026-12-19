@@ -205,6 +205,8 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
     const kbdRef = useRef<HTMLInputElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
     const editablesRef = useRef<EditableRect[]>([]);
+    /** Settles the clipboard write started by the last copy chord; see `copyToDevice`. */
+    const copyWaiterRef = useRef<((text: string) => void) | null>(null);
     const onControlChangeRef = useRef(props.onControlChange);
     const onTerminatedRef = useRef(props.onTerminated);
     const onWebAuthnRequestRef = useRef(props.onWebAuthnRequest);
@@ -399,7 +401,9 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
               setStatusAndNotify("ended");
               onTerminatedRef.current?.(msg.reason);
             }
-            if (msg.t === "clipboard" && msg.text) {
+            if (msg.t === "clipboard" && copyWaiterRef.current) {
+              copyWaiterRef.current(msg.text);
+            } else if (msg.t === "clipboard" && msg.text) {
               // Worker → viewer: the remote page produced clipboard text from a copy/cut.
               // Try to put it on the user's local clipboard. `writeText` may reject when
               // the document is not focused, the page is on insecure HTTP, or the user has
@@ -840,6 +844,29 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         sendPasteText(fromEvent);
       };
 
+      /**
+       * Safari only lets a page write the clipboard inside the key press, so the write starts
+       * now with a promise that the worker's reply settles. Elsewhere the reply's `writeText`
+       * path is used.
+       */
+      const copyToDevice = (action: "copy" | "cut"): void => {
+        sendWs(ws, { t: "input", kind: "clipboard", payload: { action } });
+        if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) return;
+        const text = new Promise<Blob>((resolve, reject) => {
+          const settle = (selected: string | null): void => {
+            clearTimeout(timer);
+            if (copyWaiterRef.current === settle) copyWaiterRef.current = null;
+            if (selected) resolve(new Blob([selected], { type: "text/plain" }));
+            else reject(new Error(selected === null ? "copy_timeout" : "nothing_selected"));
+          };
+          const timer = setTimeout(() => settle(null), 5000);
+          copyWaiterRef.current = settle;
+        });
+        navigator.clipboard
+          .write([new ClipboardItem({ "text/plain": text })])
+          .catch((err) => onErrorRef.current?.(err));
+      };
+
       const accel = (ev: KeyboardEvent): boolean => ev.ctrlKey || ev.metaKey;
       const isPasteChord = (ev: KeyboardEvent): boolean =>
         accel(ev) && (ev.key === "v" || ev.key === "V");
@@ -877,14 +904,9 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           readLocalClipboardAndPaste();
           return;
         }
-        if (isCopyChord(ev)) {
+        if (isCopyChord(ev) || isCutChord(ev)) {
           ev.preventDefault();
-          sendWs(ws, { t: "input", kind: "clipboard", payload: { action: "copy" } });
-          return;
-        }
-        if (isCutChord(ev)) {
-          ev.preventDefault();
-          sendWs(ws, { t: "input", kind: "clipboard", payload: { action: "cut" } });
+          copyToDevice(isCopyChord(ev) ? "copy" : "cut");
           return;
         }
         ev.preventDefault();

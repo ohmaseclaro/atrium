@@ -205,6 +205,44 @@ describe("RemoteBrowser", () => {
     }
   });
 
+  it("starts the device clipboard write inside the copy key press", async () => {
+    const written: Promise<Blob>[] = [];
+    class FakeClipboardItem {
+      constructor(items: Record<string, Promise<Blob>>) {
+        written.push(items["text/plain"]!);
+      }
+    }
+    const write = vi.fn(() => written[written.length - 1]!.then(() => undefined));
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { write } });
+    const onError = vi.fn();
+    const { container } = render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        interactive
+        onError={onError}
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const ws = FakeWebSocket.last!;
+    act(() => ws.emitMessage({ t: "control", holder: "human" }));
+    const canvas = container.querySelector("canvas")!;
+
+    fireEvent.keyDown(canvas, { key: "c", metaKey: true });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(ws.sent).toContain(
+      JSON.stringify({ t: "input", kind: "clipboard", payload: { action: "copy" } }),
+    );
+    act(() => ws.emitMessage({ t: "clipboard", action: "copy", text: "hello" }));
+    expect((await written[0]!).size).toBe(5);
+
+    fireEvent.keyDown(canvas, { key: "c", metaKey: true });
+    act(() => ws.emitMessage({ t: "clipboard", action: "copy", text: "" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(new Error("nothing_selected")));
+  });
+
   it("fullScreen shows an exit control bar", async () => {
     render(
       <RemoteBrowser

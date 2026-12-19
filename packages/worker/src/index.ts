@@ -374,15 +374,16 @@ async function dispatchClientInput(live: LiveSession, msg: ClientMessage): Promi
       await page.keyboard.insertText(text);
       return;
     }
+    // Always answer, even with nothing selected: the viewer is holding a clipboard write open.
     if (action === "copy") {
       const text = (await readPageSelectionText(page)).slice(0, MAX_CLIPBOARD_CHARS);
-      if (text) sendJson(live.sink, { t: "clipboard", action: "copy", text });
+      sendJson(live.sink, { t: "clipboard", action: "copy", text });
       return;
     }
     if (action === "cut") {
       const text = (await readPageSelectionText(page)).slice(0, MAX_CLIPBOARD_CHARS);
-      if (text) sendJson(live.sink, { t: "clipboard", action: "cut", text });
-      await deletePageSelection(page);
+      sendJson(live.sink, { t: "clipboard", action: "cut", text });
+      if (text) await deletePageSelection(page);
       return;
     }
     return;

@@ -91,7 +91,7 @@ export const serverMessageSchema = z.discriminatedUnion("t", [
     t: z.literal("bye"),
     reason: z.enum(["destroyed", "idle", "evicted", "error"]),
   }),
-  /** Worker → viewer: put remote page selection on the user’s local clipboard (copy / cut). */
+  /** Worker → viewer: the remote selection after a copy or cut, empty when nothing was selected. */
   z.object({
     t: z.literal("clipboard"),
     action: z.enum(["copy", "cut"]),
