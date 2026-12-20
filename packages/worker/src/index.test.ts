@@ -118,6 +118,40 @@ describe.skipIf(!existsSync(chromium.executablePath()))("live session teardown",
   }, 60_000);
 });
 
+describe.skipIf(!existsSync(chromium.executablePath()))("viewer reattach", () => {
+  it("sends a fresh frame to a viewer that reconnects to a still page", async () => {
+    const secret = "reattach-secret";
+    const auth = { authorization: `Bearer ${secret}` };
+    const srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+    const dial = (): Promise<WebSocket> =>
+      new Promise((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("s3")}`, {
+          headers: auth,
+        });
+        ws.on("message", (_d, isBinary) => {
+          if (isBinary) resolve(ws);
+        });
+      });
+    try {
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s3/bootstrap`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ initialUrl: "data:text/html,still" }),
+      });
+      const first = await dial();
+      first.close();
+      const second = await dial();
+      second.close();
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s3/pending-bootstrap`, {
+        method: "DELETE",
+        headers: auth,
+      });
+    } finally {
+      await srv.close();
+    }
+  }, 60_000);
+});
+
 describe.skipIf(!existsSync(chromium.executablePath()))("multi-tab session teardown", () => {
   it("ends a session that opened a second tab without an unhandled rejection", async () => {
     const rejections: unknown[] = [];

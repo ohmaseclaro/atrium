@@ -1360,6 +1360,11 @@ async function attachSessionPipeline(
       viewport: { w: vp.width, h: vp.height },
     });
     void broadcastTabsState(existing);
+    // Frames sent while no viewer was attached were dropped, and a still page sends no new ones.
+    enqueueInput(existing, async () => {
+      await stopScreencastPipeline(existing);
+      await startScreencastPipeline(existing);
+    });
     return;
   }
 
