@@ -224,6 +224,8 @@ type ServerMessage =
   | { t: "loading"; loading: boolean; progress?: number }
   | { t: "viewport"; w: number; h: number } // resize ack
   | { t: "editables"; rects: { x: number; y: number; w: number; h: number; kind: string }[] } // after watch_editables
+  | { t: "select_open"; options: { label: string; disabled: boolean }[]; selected: number } // human clicked a <select>
+  | { t: "clipboard"; action: "copy" | "cut"; text: string } // answer to a copy or cut, "" when nothing was selected
   | { t: "error"; code: string; message: string }
   | { t: "bye"; reason: "destroyed" | "idle" | "evicted" | "error" };
 ```
@@ -241,6 +243,7 @@ type ClientMessage =
   | { t: "ime"; text: string; isComposing: boolean }    // typed text; only isComposing: false is inserted
   | { t: "resize"; w: number; h: number }               // fitViewport; worker clamps to 240..3840 x 240..2160
   | { t: "watch_editables" }                            // touch viewers: report text field rects
+  | { t: "select_choose"; index: number }               // option picked from select_open
   | { t: "navigate"; url: string }                      // user typed a URL in the toolbar
   | { t: "back" } | { t: "forward" } | { t: "reload" }
   | { t: "request_control" }

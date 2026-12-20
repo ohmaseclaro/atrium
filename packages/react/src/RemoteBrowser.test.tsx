@@ -9,6 +9,8 @@ type Listener = (ev: Event) => void;
 class FakeWebSocket {
   static lastUrl = "";
   static last: FakeWebSocket | null = null;
+  /** New sockets fail at once instead of saying hello. */
+  static refuse = false;
   static OPEN = 1;
   binaryType: BinaryType = "arraybuffer";
   readyState = 1;
@@ -19,6 +21,10 @@ class FakeWebSocket {
     FakeWebSocket.lastUrl = url;
     FakeWebSocket.last = this;
     queueMicrotask(() => {
+      if (FakeWebSocket.refuse) {
+        this.dispatch("close", new Event("close"));
+        return;
+      }
       this.dispatch("open", new Event("open"));
       this.dispatch(
         "message",
@@ -125,6 +131,154 @@ describe("RemoteBrowser", () => {
     expect(onTerminated).toHaveBeenCalledWith("invalid_token");
     await new Promise((r) => setTimeout(r, 700));
     expect(FakeWebSocket.last).toBe(first);
+  });
+
+  it("retries at once when the network comes back", async () => {
+    render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+      />,
+    );
+    await waitFor(() => expect(screen.getByText(/control: agent — live/)).toBeInTheDocument());
+    const first = FakeWebSocket.last;
+    act(() => first?.close());
+    expect(screen.getByRole("button", { name: "Retry now" })).toBeInTheDocument();
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(FakeWebSocket.last).not.toBe(first);
+  });
+
+  it("drops a connection that has gone silent", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    try {
+      render(
+        <RemoteBrowser
+          sessionId="sid"
+          viewerToken="tok"
+          wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        />,
+      );
+      await act(async () => {});
+      const first = FakeWebSocket.last!;
+      act(() => vi.advanceTimersByTime(40_000));
+      expect(first.sent.filter((m) => m === '{"t":"ping"}')).toHaveLength(2);
+      act(() => vi.advanceTimersByTime(20_000));
+      expect(screen.getByRole("button", { name: "Retry now" })).toBeInTheDocument();
+      await act(() => new Promise((r) => setTimeout(r, 600)));
+      expect(FakeWebSocket.last).not.toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers a Reconnect button once automatic retries give up", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
+    const onTerminated = vi.fn();
+    try {
+      render(
+        <RemoteBrowser
+          sessionId="sid"
+          viewerToken="tok"
+          wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+          onTerminated={onTerminated}
+        />,
+      );
+      await act(async () => {});
+      FakeWebSocket.refuse = true;
+      act(() => FakeWebSocket.last?.close());
+      for (let i = 0; i < 30 && !onTerminated.mock.calls.length; i++) {
+        await act(() => vi.advanceTimersByTimeAsync(30_000));
+      }
+      expect(onTerminated).toHaveBeenCalledWith("reconnect_exhausted");
+      expect(screen.getByRole("alert")).toHaveTextContent("Lost the connection");
+      FakeWebSocket.refuse = false;
+      fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+      await act(async () => {});
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText(/control: agent — live/)).toBeInTheDocument();
+    } finally {
+      FakeWebSocket.refuse = false;
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts the device clipboard write inside the copy key press", async () => {
+    const written: Promise<Blob>[] = [];
+    class FakeClipboardItem {
+      constructor(items: Record<string, Promise<Blob>>) {
+        written.push(items["text/plain"]!);
+      }
+    }
+    const write = vi.fn(() => written[written.length - 1]!.then(() => undefined));
+    vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { write } });
+    const onError = vi.fn();
+    const { container } = render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        interactive
+        onError={onError}
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const ws = FakeWebSocket.last!;
+    act(() => ws.emitMessage({ t: "control", holder: "human" }));
+    const canvas = container.querySelector("canvas")!;
+
+    fireEvent.keyDown(canvas, { key: "c", metaKey: true });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(ws.sent).toContain(
+      JSON.stringify({ t: "input", kind: "clipboard", payload: { action: "copy" } }),
+    );
+    act(() => ws.emitMessage({ t: "clipboard", action: "copy", text: "hello" }));
+    expect((await written[0]!).size).toBe(5);
+
+    fireEvent.keyDown(canvas, { key: "c", metaKey: true });
+    act(() => ws.emitMessage({ t: "clipboard", action: "copy", text: "" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(new Error("nothing_selected")));
+  });
+
+  it("draws a remote select's options and sends the choice", async () => {
+    render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+        interactive
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const ws = FakeWebSocket.last!;
+    act(() => ws.emitMessage({ t: "control", holder: "human" }));
+    const open = {
+      t: "select_open",
+      options: [
+        { label: "Alpha", disabled: false },
+        { label: "Beta", disabled: true },
+        { label: "Gamma", disabled: false },
+      ],
+      selected: 0,
+    };
+    act(() => ws.emitMessage(open));
+    expect(screen.getByRole("option", { name: "Alpha" })).toHaveFocus();
+    expect(screen.getByRole("option", { name: "Beta" })).toBeDisabled();
+    ws.sent.length = 0;
+    const focus = vi.spyOn(HTMLCanvasElement.prototype, "focus");
+    fireEvent.click(screen.getByRole("option", { name: "Gamma" }));
+    expect(ws.sent).toEqual([JSON.stringify({ t: "select_choose", index: 2 })]);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    focus.mockRestore();
+
+    act(() => ws.emitMessage(open));
+    fireEvent.keyDown(screen.getByRole("option", { name: "Alpha" }), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(ws.sent).toHaveLength(1);
   });
 
   it("fullScreen shows an exit control bar", async () => {
@@ -390,17 +544,20 @@ describe("RemoteBrowser", () => {
     });
     expect(kbd.type).toBe("password");
 
+    const filler = "\u200b";
+    expect(kbd.value).toBe(filler);
     ws.sent.length = 0;
-    const typed = new InputEvent("beforeinput", {
-      inputType: "insertText",
-      data: "s3",
-      cancelable: true,
-    });
-    kbd.dispatchEvent(typed);
-    expect(typed.defaultPrevented).toBe(true);
-    kbd.dispatchEvent(
-      new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true }),
-    );
+    const fieldBecomes = (value: string) => {
+      kbd.value = value;
+      fireEvent.input(kbd);
+    };
+    fieldBecomes(`${filler}s3`);
+    expect(kbd.value).toBe(filler);
+    fieldBecomes(""); // the keyboard deleted the filler
+    fieldBecomes("me@example.com"); // autofill replaced the whole value
+    fireEvent.compositionStart(kbd);
+    fieldBecomes(`${filler}にほ`);
+    fireEvent.compositionEnd(kbd, { data: "日本" });
     fireEvent.keyDown(kbd, { key: "Enter", code: "Enter" });
     fireEvent.keyUp(kbd, { key: "Enter", code: "Enter" });
     fireEvent.keyDown(kbd, { key: "x", code: "KeyX" });
@@ -408,9 +565,12 @@ describe("RemoteBrowser", () => {
       { t: "ime", text: "s3", isComposing: false },
       { t: "input", kind: "key", payload: { type: "down", key: "Backspace", code: "" } },
       { t: "input", kind: "key", payload: { type: "up", key: "Backspace", code: "" } },
+      { t: "ime", text: "me@example.com", isComposing: false },
+      { t: "ime", text: "日本", isComposing: false },
       { t: "input", kind: "key", payload: { type: "down", key: "Enter", code: "Enter" } },
       { t: "input", kind: "key", payload: { type: "up", key: "Enter", code: "Enter" } },
     ]);
+    expect(kbd.value).toBe(filler);
 
     tap(20, 280); // outside every field
     expect(document.activeElement).not.toBe(kbd);

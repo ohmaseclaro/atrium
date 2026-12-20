@@ -159,3 +159,93 @@ launches Chromium with `--force-device-scale-factor` when a session asks for one
 Not taken, for now: a native credential form (it needs a credential service the demo does not have),
 end-to-end encryption to the worker, and a keyboard button for fields the worker cannot see (inside
 iframes or shadow roots).
+
+## Logged in (2026-12-19)
+
+A second pass, signed in to muse.ai. The app loads the viewer as a lazy chunk once a browser panel
+opens, so this time its code could be read in the browser like any other page script. I read it to
+learn how it works and wrote nothing from it into Atrium. I also ran one harmless task (open a
+Wikipedia article) in a separate chat thread and took control of the browser.
+
+### What the viewer does
+
+- **Transport.** The panel is the open-source noVNC client (the RFB protocol) talking to a VNC
+  server on the VM. Its WebSocket is a stand-in object that runs a Noise handshake inside a real
+  WebSocket to a Meta gateway, so the RFB bytes are encrypted end to end to the VM. Because it is
+  VNC, the user sees the whole X display: the remote Chromium's own tab strip and URL bar, select
+  lists, autocomplete popups and the native context menu.
+- **Frames.** H.264 decoded with WebCodecs (`VideoDecoder`, low-latency mode): a 1920x1080 keyframe
+  of about 250 KB first, then a new stream at the panel's size. noVNC pulls one update per frame,
+  so a slow client is never flooded. Idle pages send about 2 frames a second, 16 with a blinking
+  caret.
+- **Size.** The viewer reports its size in device pixels and its pixel ratio over HTTP, one request
+  in flight at a time, and the VM resizes the display to match (each resize is a new keyframe). It
+  watches the pixel ratio too, so moving the window to another monitor re-reports. The panel never
+  goes below 1280 CSS pixels wide.
+- **Keyboard.** A hidden textarea ("Browser keyboard input") holds one zero-width space. Each
+  `input` event is compared with that filler: a missing filler is a Backspace, new characters are
+  typed, and the field is reset. Composition text is sent once, at `compositionend`. More than 4096
+  characters at once is refused with a toast. Desktop browsers type into the same field, so IME
+  works there too; on touch screens a tap focuses it to open the keyboard.
+- **Clipboard.** Not through VNC. Copy starts `navigator.clipboard.write` with a `ClipboardItem`
+  whose text is a promise, inside the key press or menu click, and fills it when the remote
+  selection arrives; this is what Safari allows. Paste reads the local clipboard and sends it. Every
+  outcome gets a toast ("Copied to this device.", "Nothing to copy...").
+- **Right-click.** Opens Muse's own small menu (Copy, Paste from this device). Shift+right-click
+  goes through to the remote browser's own context menu.
+- **Reconnect.** Retries at 0.5, 1, 2, 5 and 10 s, then every 10 s for as long as the panel is
+  open. If the first connection never works it stops and shows "Automatic reconnect did not restore
+  the browser connection." with a Reconnect button. Reloading the Muse page keeps control on the
+  server side; reopening the panel picks up where it was.
+- **Control.** "Take control of the browser" pauses the agent and shows "You're in control" with
+  Stop and Done; Done hands back and the viewer goes view-only. The window list at the top lists
+  windows, not tabs.
+
+Not tested: a phone-width window, a second Muse window, and a real network drop.
+
+### Muse and Atrium now
+
+| Area           | Muse (confirmed)                                   | Atrium on `muse-parity`                                                 |
+| -------------- | -------------------------------------------------- | ----------------------------------------------------------------------- |
+| Transport      | noVNC over a Noise-encrypted WebSocket             | CDP screencast JPEG over WebSocket (TLS)                                |
+| What is shown  | Whole X display, native popups included            | The page only; native select lists drawn by the viewer                  |
+| Phone keyboard | Hidden field with a filler character, `input` diff | Same idea; short text sent as key presses                               |
+| Copy           | Clipboard write started in the gesture (Safari)    | Same idea                                                               |
+| Paste          | Reads the local clipboard, toast per outcome       | Reads the local clipboard, no toast                                     |
+| Right-click    | Own Copy/Paste menu; Shift for the remote menu     | Sent to the page (page menus work; the native menu stays unseen)        |
+| Reconnect      | Backoff to 10 s, forever once connected            | Backoff to 30 s, 24 tries; retry on `online`; silent-link check; button |
+| Resize         | Display follows the panel, pixel ratio watched     | `fitViewport` resizes the page; pixel ratio fixed at session start      |
+
+### What Atrium took this time
+
+1. **Reconnect.** The viewer retries at once when the device comes back online or the tab becomes
+   visible again, treats 45 s without any message as a dead link (it pings every 20 s), shows
+   **Retry now** while waiting and **Reconnect** once it gives up.
+2. **Phone keyboard.** The hidden field keeps one zero-width space and Atrium reads its `input`
+   events, so Android Backspace in an empty field, swipe typing, dictation and autofill all reach
+   the remote field. Text of up to 32 characters is typed as key presses so pages that listen for
+   keys see them.
+3. **Copy in Safari.** The clipboard write now starts inside the key press and is filled when the
+   worker answers. The worker always answers, with an empty string when nothing is selected.
+4. **Select lists.** A test in a headed Chromium under Xvfb showed that a native `<select>` list
+   never appears in the CDP screencast and clicks where it should be do nothing. The worker now
+   keeps the native list closed, sends its options, and the viewer draws them.
+5. **Passkeys on the first page.** While testing the select change, the passkey script turned out to
+   miss the page a session starts on (it was added after that page loaded). Both scripts now also
+   run in the documents already open.
+
+Not taken:
+
+- **VNC or video transport.** Showing the whole display would fix every native popup at once, but it
+  means a VNC server, a different client and a new protocol. The screencast plus a drawn select list
+  covers what sign-in pages use.
+- **Noise end-to-end encryption.** The viewer's connection runs over TLS, and the core and the
+  worker run in the operator's own infrastructure.
+- **A right-click menu with Copy and Paste.** Keyboard copy and paste work; a right-click reaches the
+  page, so page menus work. The native menu opens unseen; the next click still lands on the page.
+- **Desktop IME.** Muse types through its hidden field on desktop too, so Chinese or Japanese input
+  composes there. Atrium's desktop path sends key events from the canvas, which an IME cannot
+  compose into. Moving desktop typing to the hidden field changes the key path for every desktop
+  user, so it is left for a change of its own.
+- **Changing the pixel ratio mid-session.** Chromium takes it once, at launch.
+- **Toasts for copy and paste.** `onError` reports failures; an app can show its own message.

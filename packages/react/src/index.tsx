@@ -154,6 +154,9 @@ const INPUT_MODES: Record<string, "email" | "tel" | "url" | "numeric" | "search"
   search: "search",
 };
 
+/** Zero-width space kept in the hidden keyboard field; see `resetKbd`. */
+const KBD_FILLER = "\u200b";
+
 function sendWs(ws: WebSocket, msg: ClientMessage): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
@@ -202,6 +205,8 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
     const kbdRef = useRef<HTMLInputElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
     const editablesRef = useRef<EditableRect[]>([]);
+    /** Settles the clipboard write started by the last copy chord; see `copyToDevice`. */
+    const copyWaiterRef = useRef<((text: string) => void) | null>(null);
     const onControlChangeRef = useRef(props.onControlChange);
     const onTerminatedRef = useRef(props.onTerminated);
     const onWebAuthnRequestRef = useRef(props.onWebAuthnRequest);
@@ -266,12 +271,20 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
 
     const sessionEndedRef = useRef(false);
     const connectRef = useRef<() => void>(() => undefined);
+    /** Reconnects gave up; the viewer offers a Reconnect button. */
+    const [connectionLost, setConnectionLost] = useState(false);
+    /** Options of the native `<select>` the user clicked; the viewer draws its list. */
+    const [selectList, setSelectList] = useState<{
+      options: { label: string; disabled: boolean }[];
+      selected: number;
+    } | null>(null);
 
     const connect = useCallback(() => {
       const url = new URL(props.wsUrl);
       url.searchParams.set("token", props.viewerToken);
       const attempt = reconnectAttemptRef.current;
       setStatusAndNotify(attempt > 0 ? "reconnecting" : "connecting");
+      setConnectionLost(false);
       sessionEndedRef.current = false;
 
       if (attempt === 0) {
@@ -300,8 +313,33 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       const ws = new WebSocket(url.toString());
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
+      let lastHeard = Date.now();
+
+      const retryLater = (): void => {
+        if (pingTimerRef.current) {
+          clearInterval(pingTimerRef.current);
+          pingTimerRef.current = null;
+        }
+        reconnectAttemptRef.current += 1;
+        const n = reconnectAttemptRef.current;
+        if (n > 24) {
+          setStatusAndNotify("ended");
+          setConnectionLost(true);
+          onErrorRef.current?.(new Error("reconnect_exhausted"));
+          onTerminatedRef.current?.("reconnect_exhausted");
+          return;
+        }
+        setStatusAndNotify("reconnecting");
+        const delay = Math.min(30_000, 500 * 2 ** Math.min(n - 1, 8));
+        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = setTimeout(() => {
+          reconnectTimerRef.current = null;
+          connectRef.current();
+        }, delay);
+      };
 
       ws.addEventListener("message", (ev) => {
+        lastHeard = Date.now();
         if (typeof ev.data === "string") {
           try {
             const msg = parseServerMessage(JSON.parse(ev.data));
@@ -316,8 +354,12 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
             if (msg.t === "editables") {
               editablesRef.current = msg.rects;
             }
+            if (msg.t === "select_open") {
+              setSelectList({ options: msg.options, selected: msg.selected });
+            }
             if (msg.t === "control") {
               setHolder(msg.holder);
+              if (msg.holder !== "human") setSelectList(null);
               onControlChangeRef.current?.(msg.holder);
             }
             if (msg.t === "viewport") {
@@ -368,7 +410,9 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
               setStatusAndNotify("ended");
               onTerminatedRef.current?.(msg.reason);
             }
-            if (msg.t === "clipboard" && msg.text) {
+            if (msg.t === "clipboard" && copyWaiterRef.current) {
+              copyWaiterRef.current(msg.text);
+            } else if (msg.t === "clipboard" && msg.text) {
               // Worker → viewer: the remote page produced clipboard text from a copy/cut.
               // Try to put it on the user's local clipboard. `writeText` may reject when
               // the document is not focused, the page is on insecure HTTP, or the user has
@@ -426,14 +470,21 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           pingTimerRef.current = null;
         }
         pingTimerRef.current = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            sendWs(ws, { t: "ping" });
+          if (ws.readyState !== WebSocket.OPEN) return;
+          // A dead network (Wi-Fi switch, laptop sleep) can leave the socket open for minutes;
+          // every ping gets a pong, so long silence means the link is gone.
+          if (Date.now() - lastHeard > 45_000) {
+            markIntentionalClose(ws);
+            retryLater();
+            return;
           }
+          sendWs(ws, { t: "ping" });
         }, 20_000);
       });
 
       ws.addEventListener("close", (ev) => {
-        if (pingTimerRef.current) {
+        // A replaced socket can close long after its successor started pinging.
+        if (wsRef.current === ws && pingTimerRef.current) {
           clearInterval(pingTimerRef.current);
           pingTimerRef.current = null;
         }
@@ -453,20 +504,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           onTerminatedRef.current?.("invalid_token");
           return;
         }
-        reconnectAttemptRef.current += 1;
-        const n = reconnectAttemptRef.current;
-        if (n > 24) {
-          setStatusAndNotify("ended");
-          onErrorRef.current?.(new Error("reconnect_exhausted"));
-          onTerminatedRef.current?.("reconnect_exhausted");
-          return;
-        }
-        const delay = Math.min(30_000, 500 * 2 ** Math.min(n - 1, 8));
-        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = setTimeout(() => {
-          reconnectTimerRef.current = null;
-          connectRef.current();
-        }, delay);
+        retryLater();
       });
     }, [props.viewerToken, props.wsUrl, setStatusAndNotify]);
 
@@ -474,22 +512,53 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       connectRef.current = connect;
     }, [connect]);
 
+    const restart = useCallback(() => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      reconnectAttemptRef.current = 0;
+      sessionEndedRef.current = false;
+      // Tag the OLD socket as intentional so its `close` handler skips backoff.
+      // The NEW socket from `connect()` does NOT carry the flag, so a real failure
+      // on it triggers backoff as expected.
+      markIntentionalClose(wsRef.current);
+      connect();
+    }, [connect]);
+
+    /** Closes the drawn `<select>` list; a non-negative index picks that option remotely. */
+    const closeSelectList = (index: number): void => {
+      setSelectList(null);
+      const ws = wsRef.current;
+      if (index >= 0 && ws?.readyState === WebSocket.OPEN)
+        sendWs(ws, { t: "select_choose", index });
+      canvasRef.current?.focus({ preventScroll: true });
+    };
+
+    /** Skip the rest of the backoff wait. */
+    const retryNow = useCallback(() => {
+      if (!reconnectTimerRef.current) return;
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+      connectRef.current();
+    }, []);
+
+    useEffect(() => {
+      const onVisible = (): void => {
+        if (document.visibilityState === "visible") retryNow();
+      };
+      window.addEventListener("online", retryNow);
+      document.addEventListener("visibilitychange", onVisible);
+      return () => {
+        window.removeEventListener("online", retryNow);
+        document.removeEventListener("visibilitychange", onVisible);
+      };
+    }, [retryNow]);
+
     useImperativeHandle(
       ref,
       () => ({
-        reconnect: () => {
-          if (reconnectTimerRef.current) {
-            clearTimeout(reconnectTimerRef.current);
-            reconnectTimerRef.current = null;
-          }
-          reconnectAttemptRef.current = 0;
-          sessionEndedRef.current = false;
-          // Tag the OLD socket as intentional so its `close` handler skips backoff.
-          // The NEW socket from `connect()` does NOT carry the flag, so a real failure
-          // on it triggers backoff as expected.
-          markIntentionalClose(wsRef.current);
-          connect();
-        },
+        reconnect: restart,
         navigate: (url: string) => {
           const ws = wsRef.current;
           if (!ws) return;
@@ -521,7 +590,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           sendWs(ws, { t: "release_control" });
         },
       }),
-      [connect],
+      [restart],
     );
 
     useEffect(() => {
@@ -617,7 +686,16 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         const rect = canvas.getBoundingClientRect();
         kbd.style.left = `${clientX - rect.left}px`;
         kbd.style.top = `${clientY - rect.top}px`;
+        resetKbd();
         kbd.focus();
+      };
+
+      // The field always holds one invisible character so a phone keyboard has something to
+      // delete: Android sends no key event for Backspace in an empty field.
+      const resetKbd = (): void => {
+        if (!kbd) return;
+        kbd.value = KBD_FILLER;
+        kbd.setSelectionRange(1, 1);
       };
 
       const pressKey = (key: string): void => {
@@ -784,6 +862,29 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         sendPasteText(fromEvent);
       };
 
+      /**
+       * Safari only lets a page write the clipboard inside the key press, so the write starts
+       * now with a promise that the worker's reply settles. Elsewhere the reply's `writeText`
+       * path is used.
+       */
+      const copyToDevice = (action: "copy" | "cut"): void => {
+        sendWs(ws, { t: "input", kind: "clipboard", payload: { action } });
+        if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) return;
+        const text = new Promise<Blob>((resolve, reject) => {
+          const settle = (selected: string | null): void => {
+            clearTimeout(timer);
+            if (copyWaiterRef.current === settle) copyWaiterRef.current = null;
+            if (selected) resolve(new Blob([selected], { type: "text/plain" }));
+            else reject(new Error(selected === null ? "copy_timeout" : "nothing_selected"));
+          };
+          const timer = setTimeout(() => settle(null), 5000);
+          copyWaiterRef.current = settle;
+        });
+        navigator.clipboard
+          .write([new ClipboardItem({ "text/plain": text })])
+          .catch((err) => onErrorRef.current?.(err));
+      };
+
       const accel = (ev: KeyboardEvent): boolean => ev.ctrlKey || ev.metaKey;
       const isPasteChord = (ev: KeyboardEvent): boolean =>
         accel(ev) && (ev.key === "v" || ev.key === "V");
@@ -794,7 +895,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
 
       /** Keys typed into the hidden field whose keydown went out as a key, so their keyup does too. */
       const kbdDown = new Set<string>();
-      /** Text typed into the hidden field arrives as `beforeinput`, not as keys. */
+      /** Text typed into the hidden field arrives as `input`, not as keys. */
       const isTextKey = (ev: KeyboardEvent): boolean =>
         ev.target === kbd &&
         !accel(ev) &&
@@ -821,14 +922,9 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           readLocalClipboardAndPaste();
           return;
         }
-        if (isCopyChord(ev)) {
+        if (isCopyChord(ev) || isCutChord(ev)) {
           ev.preventDefault();
-          sendWs(ws, { t: "input", kind: "clipboard", payload: { action: "copy" } });
-          return;
-        }
-        if (isCutChord(ev)) {
-          ev.preventDefault();
-          sendWs(ws, { t: "input", kind: "clipboard", payload: { action: "cut" } });
+          copyToDevice(isCopyChord(ev) ? "copy" : "cut");
           return;
         }
         ev.preventDefault();
@@ -896,40 +992,33 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         releaseAllModifiers();
       };
 
+      let composing = false;
+      const onCompStart = (): void => {
+        composing = true;
+      };
       const onCompEnd = (e: CompositionEvent): void => {
-        if (kbd) kbd.value = "";
-        if (ws.readyState !== WebSocket.OPEN || !e.data) return;
-        sendWs(ws, { t: "ime", text: e.data, isComposing: false });
+        composing = false;
+        if (e.target === kbd) resetKbd();
+        const text = (e.data ?? "").replaceAll(KBD_FILLER, "");
+        if (ws.readyState !== WebSocket.OPEN || !text) return;
+        sendWs(ws, { t: "ime", text, isComposing: false });
       };
 
-      /** Phone keyboard input. The hidden field stays empty; everything typed is forwarded. */
-      const onBeforeInput = (ev: InputEvent): void => {
+      /**
+       * Phone keyboard input, read from the field's value so dictation, swipe typing and
+       * autofill arrive too. An empty field means the filler was deleted.
+       */
+      const onKbdInput = (): void => {
+        if (!kbd || composing) return;
+        const value = kbd.value;
+        resetKbd();
         if (ws.readyState !== WebSocket.OPEN) return;
-        const text = ev.data ?? ev.dataTransfer?.getData("text/plain") ?? "";
-        switch (ev.inputType) {
-          case "insertText":
-          case "insertReplacementText":
-            ev.preventDefault();
-            if (text) sendWs(ws, { t: "ime", text, isComposing: false });
-            return;
-          case "insertFromPaste":
-            ev.preventDefault();
-            sendPasteText(text);
-            return;
-          case "insertLineBreak":
-          case "insertParagraph":
-            ev.preventDefault();
-            pressKey("Enter");
-            return;
-          case "deleteContentBackward":
-            ev.preventDefault();
-            pressKey("Backspace");
-            return;
-          case "deleteContentForward":
-            ev.preventDefault();
-            pressKey("Delete");
-            return;
+        if (value === "") {
+          pressKey("Backspace");
+          return;
         }
+        const text = value.replaceAll(KBD_FILLER, "").slice(0, maxClipboardChars);
+        if (text) sendWs(ws, { t: "ime", text, isComposing: false });
       };
 
       canvas.addEventListener("pointerdown", onPointerDown);
@@ -941,11 +1030,13 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       canvas.addEventListener("contextmenu", onContextMenu);
       canvas.addEventListener("keydown", onKeyDown);
       canvas.addEventListener("keyup", onKeyUp);
+      canvas.addEventListener("compositionstart", onCompStart);
       canvas.addEventListener("compositionend", onCompEnd);
       kbd?.addEventListener("keydown", onKeyDown);
       kbd?.addEventListener("keyup", onKeyUp);
+      kbd?.addEventListener("compositionstart", onCompStart);
       kbd?.addEventListener("compositionend", onCompEnd);
-      kbd?.addEventListener("beforeinput", onBeforeInput);
+      kbd?.addEventListener("input", onKbdInput);
       document.addEventListener("paste", onDocumentPaste, true);
       window.addEventListener("blur", onWinBlur);
       document.addEventListener("visibilitychange", onVis);
@@ -960,11 +1051,13 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         canvas.removeEventListener("contextmenu", onContextMenu);
         canvas.removeEventListener("keydown", onKeyDown);
         canvas.removeEventListener("keyup", onKeyUp);
+        canvas.removeEventListener("compositionstart", onCompStart);
         canvas.removeEventListener("compositionend", onCompEnd);
         kbd?.removeEventListener("keydown", onKeyDown);
         kbd?.removeEventListener("keyup", onKeyUp);
+        kbd?.removeEventListener("compositionstart", onCompStart);
         kbd?.removeEventListener("compositionend", onCompEnd);
-        kbd?.removeEventListener("beforeinput", onBeforeInput);
+        kbd?.removeEventListener("input", onKbdInput);
         kbd?.blur();
         document.removeEventListener("paste", onDocumentPaste, true);
         window.removeEventListener("blur", onWinBlur);
@@ -1145,9 +1238,102 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
                 borderRadius: 8,
                 fontSize: 12,
                 fontFamily: "system-ui, sans-serif",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
               }}
             >
               Reconnecting…
+              <button type="button" onClick={retryNow} style={overlayButtonStyle}>
+                Retry now
+              </button>
+            </div>
+          ) : null}
+          {selectList && holder === "human" ? (
+            <div
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) closeSelectList(-1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") closeSelectList(-1);
+              }}
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 7,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "rgba(0,0,0,0.35)",
+              }}
+            >
+              <div
+                role="listbox"
+                aria-label="Choose an option"
+                style={{
+                  background: "#fff",
+                  color: "#111827",
+                  borderRadius: 8,
+                  padding: 4,
+                  minWidth: 200,
+                  maxWidth: "90%",
+                  maxHeight: "70%",
+                  overflowY: "auto",
+                  fontSize: 15,
+                  fontFamily: "system-ui, sans-serif",
+                  boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
+                }}
+              >
+                {selectList.options.map((o, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    role="option"
+                    aria-selected={i === selectList.selected}
+                    disabled={o.disabled}
+                    autoFocus={i === Math.max(0, selectList.selected)}
+                    onClick={() => closeSelectList(i)}
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      textAlign: "left",
+                      padding: "8px 12px",
+                      border: 0,
+                      borderRadius: 6,
+                      background: i === selectList.selected ? "#e5e7eb" : "transparent",
+                      color: o.disabled ? "#9ca3af" : "inherit",
+                      font: "inherit",
+                      cursor: o.disabled ? "default" : "pointer",
+                    }}
+                  >
+                    {o.label || "\u00a0"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {connectionLost ? (
+            <div
+              role="alert"
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 6,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 12,
+                background: "rgba(11,13,18,0.85)",
+                color: "#e5e7eb",
+                fontSize: 14,
+                fontFamily: "system-ui, sans-serif",
+              }}
+            >
+              Lost the connection to the remote browser.
+              <button type="button" onClick={restart} style={overlayButtonStyle}>
+                Reconnect
+              </button>
             </div>
           ) : null}
           {props.connectingOverlay !== "none" &&
@@ -1698,6 +1884,16 @@ export function useRemoteBrowserSession(initial: {
   // see a fresh array identity every render.
   return useMemo(() => [s, patch], [s, patch]);
 }
+
+const overlayButtonStyle: CSSProperties = {
+  border: "1px solid rgba(255,255,255,0.25)",
+  background: "rgba(255,255,255,0.1)",
+  color: "inherit",
+  borderRadius: 6,
+  padding: "3px 10px",
+  font: "inherit",
+  cursor: "pointer",
+};
 
 const navBtnStyle: CSSProperties = {
   width: 28,

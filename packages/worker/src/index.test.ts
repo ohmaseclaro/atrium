@@ -118,6 +118,75 @@ describe.skipIf(!existsSync(chromium.executablePath()))("live session teardown",
   }, 60_000);
 });
 
+describe.skipIf(!existsSync(chromium.executablePath()))("viewer reattach", () => {
+  it("sends a fresh frame to a viewer that reconnects to a still page", async () => {
+    const secret = "reattach-secret";
+    const auth = { authorization: `Bearer ${secret}` };
+    const srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+    const dial = (): Promise<WebSocket> =>
+      new Promise((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("s3")}`, {
+          headers: auth,
+        });
+        ws.on("message", (_d, isBinary) => {
+          if (isBinary) resolve(ws);
+        });
+      });
+    try {
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s3/bootstrap`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ initialUrl: "data:text/html,still" }),
+      });
+      const first = await dial();
+      first.close();
+      const second = await dial();
+      second.close();
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s3/pending-bootstrap`, {
+        method: "DELETE",
+        headers: auth,
+      });
+    } finally {
+      await srv.close();
+    }
+  }, 60_000);
+
+  it("attaches a dial that arrives while the session is starting to the same browser", async () => {
+    const secret = "race-secret";
+    const auth = { authorization: `Bearer ${secret}` };
+    const srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+    const firstTabUrl = (): Promise<string> =>
+      new Promise((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("s4")}`, {
+          headers: auth,
+        });
+        ws.on("message", (d, isBinary) => {
+          if (isBinary) return;
+          const m = JSON.parse(d.toString()) as { t: string; tabs?: { url: string }[] };
+          if (m.t === "tabs" && m.tabs?.[0]) resolve(m.tabs[0].url);
+        });
+        // The newer dial replaces the older one, which may close before it hears anything.
+        ws.on("close", () => resolve("closed"));
+      });
+    try {
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s4/bootstrap`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ initialUrl: "data:text/html,boot" }),
+      });
+      const [older, newer] = await Promise.all([firstTabUrl(), firstTabUrl()]);
+      expect(newer).toBe("data:text/html,boot");
+      expect(["data:text/html,boot", "closed"]).toContain(older);
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s4/pending-bootstrap`, {
+        method: "DELETE",
+        headers: auth,
+      });
+    } finally {
+      await srv.close();
+    }
+  }, 60_000);
+});
+
 describe.skipIf(!existsSync(chromium.executablePath()))("multi-tab session teardown", () => {
   it("ends a session that opened a second tab without an unhandled rejection", async () => {
     const rejections: unknown[] = [];
@@ -332,6 +401,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
   const secret = "phone-secret";
   const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
   let srv: Awaited<ReturnType<typeof startWorkerServer>>;
+  let site: Server;
   let ws: WebSocket;
   const json: Record<string, unknown>[] = [];
   const frames: Buffer[] = [];
@@ -357,14 +427,21 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
     srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
     const base = `http://127.0.0.1:${srv.port}`;
     const html =
-      `<input id="u" style="position:absolute;left:20px;top:100px;width:200px;height:30px">` +
+      // Upper-cases on keyup, so the test can tell key presses from inserted text.
+      `<input id="u" onkeyup="if(!event.ctrlKey&&!event.metaKey)this.value=this.value.toUpperCase()" style="position:absolute;left:20px;top:100px;width:200px;height:30px">` +
       `<input type="password" style="position:absolute;left:20px;top:200px;width:200px;height:30px">` +
-      `<input type="checkbox" style="position:absolute;left:20px;top:300px">`;
+      `<input type="checkbox" style="position:absolute;left:20px;top:300px">` +
+      `<select style="position:absolute;left:20px;top:400px;width:200px;height:30px">` +
+      `<option>Alpha</option><option disabled>Beta</option><option>Gamma</option></select>` +
+      `<button onclick="navigator.credentials.get({publicKey:{challenge:new Uint8Array(8)}}).catch(()=>{})" style="position:absolute;left:20px;top:500px;width:100px;height:30px">passkey</button>`;
+    // Served from localhost rather than a data: URL, so the page is a secure context.
+    site = createServer((_req, res) => res.setHeader("content-type", "text/html").end(html));
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
     await fetch(`${base}/internal/session/p1/bootstrap`, {
       method: "POST",
       headers: auth,
       body: JSON.stringify({
-        initialUrl: `data:text/html,${encodeURIComponent(html)}`,
+        initialUrl: `http://127.0.0.1:${(site.address() as AddressInfo).port}/`,
         viewport: { w: 390, h: 700 },
         deviceScaleFactor: 2,
       }),
@@ -388,6 +465,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
   afterAll(async () => {
     ws?.close();
     await srv?.close();
+    site?.close();
   });
 
   it("renders at the requested size and device scale factor", async () => {
@@ -405,22 +483,51 @@ describe.skipIf(!existsSync(chromium.executablePath()))("phone viewer", () => {
     expect(msg.rects[0]).toMatchObject({ x: 20, y: 100, w: 200, h: 30 });
   });
 
-  it("types only the final text of an IME composition", async () => {
+  it("draws a clicked select in the viewer and applies the choice", async () => {
+    const clickSelect = () => {
+      for (const type of ["down", "up"]) {
+        send({ t: "input", kind: "mouse", payload: { type, x: 60, y: 415 } });
+      }
+    };
+    clickSelect();
+    expect(await until(() => lastOf("select_open"))).toEqual({
+      t: "select_open",
+      options: [
+        { label: "Alpha", disabled: false },
+        { label: "Beta", disabled: true },
+        { label: "Gamma", disabled: false },
+      ],
+      selected: 0,
+    });
+    send({ t: "select_choose", index: 2 });
+    clickSelect();
+    await until(() => json.find((m) => m.t === "select_open" && m.selected === 2));
+  });
+
+  it("turns away a passkey on the page the session started on", async () => {
+    for (const type of ["down", "up"]) {
+      send({ t: "input", kind: "mouse", payload: { type, x: 60, y: 515 } });
+    }
+    expect(await until(() => lastOf("webauthn_required"))).toMatchObject({ ceremony: "get" });
+  });
+
+  it("types only the final text of an IME composition, as key presses", async () => {
     for (const type of ["down", "up"]) {
       send({ t: "input", kind: "mouse", payload: { type, x: 60, y: 115 } });
     }
     send({ t: "ime", text: "ab", isComposing: true });
     send({ t: "ime", text: "xyz", isComposing: false });
+    const accel = process.platform === "darwin" ? "Meta" : "Control";
     for (const [type, key] of [
-      ["down", "Control"],
+      ["down", accel],
       ["down", "a"],
       ["up", "a"],
-      ["up", "Control"],
+      ["up", accel],
     ]) {
       send({ t: "input", kind: "key", payload: { type, key } });
     }
     send({ t: "input", kind: "clipboard", payload: { action: "copy" } });
-    expect(await until(() => lastOf("clipboard"))).toMatchObject({ text: "xyz" });
+    expect(await until(() => lastOf("clipboard"))).toMatchObject({ text: "XYZ" });
   });
 
   it("resizes the page to the viewer's stage", async () => {
