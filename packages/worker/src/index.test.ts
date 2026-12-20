@@ -150,6 +150,41 @@ describe.skipIf(!existsSync(chromium.executablePath()))("viewer reattach", () =>
       await srv.close();
     }
   }, 60_000);
+
+  it("attaches a dial that arrives while the session is starting to the same browser", async () => {
+    const secret = "race-secret";
+    const auth = { authorization: `Bearer ${secret}` };
+    const srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+    const firstTabUrl = (): Promise<string> =>
+      new Promise((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("s4")}`, {
+          headers: auth,
+        });
+        ws.on("message", (d, isBinary) => {
+          if (isBinary) return;
+          const m = JSON.parse(d.toString()) as { t: string; tabs?: { url: string }[] };
+          if (m.t === "tabs" && m.tabs?.[0]) resolve(m.tabs[0].url);
+        });
+        // The newer dial replaces the older one, which may close before it hears anything.
+        ws.on("close", () => resolve("closed"));
+      });
+    try {
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s4/bootstrap`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ initialUrl: "data:text/html,boot" }),
+      });
+      const [older, newer] = await Promise.all([firstTabUrl(), firstTabUrl()]);
+      expect(newer).toBe("data:text/html,boot");
+      expect(["data:text/html,boot", "closed"]).toContain(older);
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/s4/pending-bootstrap`, {
+        method: "DELETE",
+        headers: auth,
+      });
+    } finally {
+      await srv.close();
+    }
+  }, 60_000);
 });
 
 describe.skipIf(!existsSync(chromium.executablePath()))("multi-tab session teardown", () => {

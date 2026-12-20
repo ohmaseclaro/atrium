@@ -129,6 +129,8 @@ type LiveSession = {
 };
 
 const sessions = new Map<string, LiveSession>();
+/** Sessions whose browser is still launching; a second dial waits instead of launching another. */
+const startingSessions = new Map<string, Promise<void>>();
 
 const idleDestroyTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -1349,6 +1351,16 @@ async function attachSessionPipeline(
     return;
   }
 
+  const starting = startingSessions.get(sessionId);
+  if (starting) {
+    await starting;
+    if (!sessions.has(sessionId)) {
+      sendJson({ ws }, { t: "bye", reason: "error" });
+      ws.close();
+      return;
+    }
+  }
+
   const existing = sessions.get(sessionId);
   if (existing) {
     wireDialSocket(existing, ws, sessionId, options);
@@ -1374,6 +1386,8 @@ async function attachSessionPipeline(
   let page: Page | undefined;
   let cdp: CDPSession | undefined;
   const screencast = { quality: 70, everyNthFrame: 1 };
+  let started!: () => void;
+  startingSessions.set(sessionId, new Promise((resolve) => (started = resolve)));
 
   try {
     const pending = pendingBootstraps.get(sessionId);
@@ -1472,5 +1486,8 @@ async function attachSessionPipeline(
     }
     sendJson(sink, { t: "bye", reason: "error" });
     ws.close();
+  } finally {
+    startingSessions.delete(sessionId);
+    started();
   }
 }
