@@ -1,5 +1,22 @@
 # @atriumjs/express
 
+## 0.4.0
+
+### Minor Changes
+
+- 7549c65: The demo now targets GitHub instead of X. `enableDemoComposeRoutes` is replaced by `enableGitHubDemoRoutes` (`POST /sessions/:id/github/whoami` and `/github/star`), the worker's `enableXDemoCompose` / `ATRIUM_X_DEMO_COMPOSE` by `enableGitHubDemo` / `ATRIUM_GITHUB_DEMO`, and `XComposeError` by `GitHubDemoError`. When a session ends server-side the worker now sends `bye` with the reason and closes the stream, `/healthz` returns 503 when the X display is down, and `<RemoteBrowser>` stops retrying when the host answers 4403.
+
+### Patch Changes
+
+- Updated dependencies [7549c65]
+- Updated dependencies [b32f214]
+- Updated dependencies [bca4061]
+- Updated dependencies [f7e279e]
+- Updated dependencies [03a54e1]
+- Updated dependencies [6eb4553]
+  - @atriumjs/core@0.4.0
+  - @atriumjs/protocol@0.4.0
+
 ## 0.3.1
 
 ### Patch Changes

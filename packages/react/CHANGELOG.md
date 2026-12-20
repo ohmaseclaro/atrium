@@ -1,5 +1,32 @@
 # @atriumjs/react
 
+## 0.4.0
+
+### Minor Changes
+
+- bca4061: Native `<select>` lists open in the viewer (new `select_open` and `select_choose` messages), since the screencast never shows them. The viewer reconnects as soon as the network or the tab comes back, drops a connection that has gone silent, and offers Reconnect after it gives up; a viewer that reconnects gets a fresh frame. The phone keyboard keeps a filler character so Backspace, dictation and autofill reach the page, and typed characters arrive as key presses. Copy from the remote browser works in Safari. Passkey requests are turned away on the page a session starts on too. A second connection to a session that is still starting joins it instead of launching another browser.
+- f7e279e: Phones can type into the remote page and get a page their size.
+  - The viewer puts a hidden text field over the stream. On touch screens the worker reports where the page's text fields are (`watch_editables` / `editables`), and a tap on one focuses the hidden field inside the tap, so the phone opens its keyboard. Text goes out as `insertText`, Enter and Backspace as key presses, and a password field gets the secure keyboard.
+  - `RemoteBrowser` has a `fitViewport` prop: the viewer sends its stream area as `resize` and the worker resizes every tab to it (clamped).
+  - `POST /sessions` accepts `deviceScaleFactor` (1 to 3) so phone frames stay sharp.
+  - The worker inserts only the final text of an IME composition, and runs viewer input in arrival order.
+
+### Patch Changes
+
+- 7549c65: The demo now targets GitHub instead of X. `enableDemoComposeRoutes` is replaced by `enableGitHubDemoRoutes` (`POST /sessions/:id/github/whoami` and `/github/star`), the worker's `enableXDemoCompose` / `ATRIUM_X_DEMO_COMPOSE` by `enableGitHubDemo` / `ATRIUM_GITHUB_DEMO`, and `XComposeError` by `GitHubDemoError`. When a session ends server-side the worker now sends `bye` with the reason and closes the stream, `/healthz` returns 503 when the X display is down, and `<RemoteBrowser>` stops retrying when the host answers 4403.
+- c9919c3: Wheel input now carries the pointer position and the worker moves the remote pointer there first, so the element under the viewer's pointer scrolls instead of whatever was last clicked.
+- 6eb4553: The worker now enforces `policies.urlAllowlist` inside the browser: a link, script, redirect or new tab that leaves the list gets a local "blocked" page instead of reaching the network (iframes are not checked). With a restrictive list, `POST /sessions` always bootstraps the worker so it receives the list. `urlAllowed` moved to `@atriumjs/protocol` and is still re-exported from `@atriumjs/core`.
+
+  The worker no longer crashes when a session that opened a second tab ends.
+
+  On touch screens the viewer turns a finger drag into a remote scroll and a tap into a click.
+
+- Updated dependencies [bca4061]
+- Updated dependencies [f7e279e]
+- Updated dependencies [03a54e1]
+- Updated dependencies [6eb4553]
+  - @atriumjs/protocol@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes
