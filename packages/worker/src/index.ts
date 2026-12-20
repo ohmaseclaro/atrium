@@ -1250,7 +1250,8 @@ function wireDialSocket(
   const prev = sink.ws;
   if (prev && prev !== ws) {
     try {
-      prev.removeAllListeners();
+      // Only our handler: the WebSocketServer's own "close" listener must stay to untrack it.
+      prev.removeAllListeners("message");
       if (prev.readyState === WebSocket.OPEN) prev.close();
     } catch (e) {
       console.warn("[atrium-worker] close previous dial socket", e);
