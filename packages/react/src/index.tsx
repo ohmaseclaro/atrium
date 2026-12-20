@@ -895,7 +895,7 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
 
       /** Keys typed into the hidden field whose keydown went out as a key, so their keyup does too. */
       const kbdDown = new Set<string>();
-      /** Text typed into the hidden field arrives as `beforeinput`, not as keys. */
+      /** Text typed into the hidden field arrives as `input`, not as keys. */
       const isTextKey = (ev: KeyboardEvent): boolean =>
         ev.target === kbd &&
         !accel(ev) &&
