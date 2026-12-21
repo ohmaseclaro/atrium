@@ -238,7 +238,7 @@ type ServerMessage =
 
 Frames use a **two-frame pattern**: the JSON header arrives, the next binary message is its payload. This keeps JSON parsing cheap and avoids base64.
 
-When `hello.frameAcks` is set, the viewer answers every frame it draws or skips with `frame_ack`. From the first ack on, the worker keeps at most 3 frames in flight by holding Chromium's screencast ack, so a slow link gets fewer, fresher frames instead of a queue (§9.2).
+When `hello.frameAcks` is set, the viewer answers every frame it draws or skips with `frame_ack`. From the first ack on, the worker keeps at most 5 frames in flight by holding Chromium's screencast ack, so a slow link gets fewer, fresher frames instead of a queue (§9.2).
 
 **Client → server messages**
 
