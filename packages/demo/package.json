@@ -11,6 +11,7 @@
     "dev:ui-only": "tsx server/dev-server.ts",
     "build": "vite build && tsc -p server/tsconfig.json --pretty false",
     "start": "NODE_ENV=production node dist/server/prod-server.js",
+    "bench": "tsx bench/run.ts",
     "lint": "pnpm run typecheck",
     "typecheck": "pnpm --filter @atriumjs/protocol build && pnpm --filter @atriumjs/react build && tsc -p server/tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit"
   },
