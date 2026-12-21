@@ -392,9 +392,10 @@ async function dispatchClientInput(live: LiveSession, msg: ClientMessage): Promi
       await page.mouse.move(x, y);
       return;
     }
+    const clickCount = Math.min(3, Math.max(1, Math.floor(Number(p.clickCount) || 1)));
     await page.mouse.move(x, y);
-    if (type === "down") await page.mouse.down({ button: btn });
-    else if (type === "up") await page.mouse.up({ button: btn });
+    if (type === "down") await page.mouse.down({ button: btn, clickCount });
+    else if (type === "up") await page.mouse.up({ button: btn, clickCount });
     return;
   }
   if (msg.t === "input" && msg.kind === "wheel") {

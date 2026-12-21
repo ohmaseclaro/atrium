@@ -214,7 +214,13 @@ Client connects with `?token=<viewerToken>`. The token is short-lived (5 min def
 
 ```ts
 type ServerMessage =
-  | { t: "hello"; sessionId: string; control: ControlState; viewport: { w: number; h: number }; frameAcks?: boolean }
+  | {
+      t: "hello";
+      sessionId: string;
+      control: ControlState;
+      viewport: { w: number; h: number };
+      frameAcks?: boolean;
+    }
   | { t: "frame"; seq: number; ts: number /* ms */; mime: "image/jpeg" } // followed by binary payload
   | { t: "control"; holder: "agent" | "human" | "idle"; reason?: string }
   | { t: "navigate"; url: string } // page-level navigation
@@ -250,8 +256,11 @@ type ClientMessage =
   | { t: "back" } | { t: "forward" } | { t: "reload" }
   | { t: "request_control" }
   | { t: "release_control" }
+  | { t: "frame_ack"; seq: number }                     // drawn or skipped; not idle-TTL activity
   | { t: "ping" };
 ```
+
+Mouse `down`/`up` carry `clickCount` (1–3) so double and triple clicks select remotely. A Mac viewer sends Command chords as Control chords and Mac text navigation as its Linux keys (`packages/react/src/keys.ts`); Command and Option themselves never reach the remote page.
 
 ### 5.4 Control-state semantics
 

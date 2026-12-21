@@ -813,6 +813,87 @@ describe("RemoteBrowser", () => {
     vi.restoreAllMocks();
   });
 
+  describe("keyboard and mouse from a Mac", () => {
+    class TestPointerEvent extends MouseEvent {
+      pointerType = "mouse";
+      pointerId = 1;
+    }
+    const setup = async (platform: string) => {
+      vi.stubGlobal("navigator", { ...navigator, platform, userAgent: "" });
+      vi.stubGlobal("PointerEvent", TestPointerEvent);
+      const { container } = render(
+        <RemoteBrowser
+          sessionId="sid"
+          viewerToken="tok"
+          wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+          interactive
+        />,
+      );
+      await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+      const canvas = container.querySelector("canvas")!;
+      canvas.width = 800;
+      canvas.height = 600;
+      canvas.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }) as DOMRect;
+      const ws = FakeWebSocket.last!;
+      act(() => ws.emitMessage({ t: "control", holder: "human" }));
+      ws.sent.length = 0;
+      const sent = () =>
+        ws.sent
+          .map((m) => JSON.parse(m) as { kind?: string; payload: Record<string, unknown> })
+          .filter((m) => m.kind === "key" || m.kind === "mouse")
+          .map((m) =>
+            m.kind === "key"
+              ? `${m.payload.type === "down" ? "+" : "-"}${String(m.payload.key)}`
+              : `${String(m.payload.type)}${m.payload.clickCount ? `x${String(m.payload.clickCount)}` : ""}`,
+          );
+      return { canvas, ws, sent };
+    };
+
+    it("sends Command shortcuts as Control and keeps Command itself local", async () => {
+      const { canvas, sent } = await setup("MacIntel");
+      fireEvent.keyDown(canvas, { key: "Meta", code: "MetaLeft", metaKey: true });
+      const selectAll = fireEvent.keyDown(canvas, { key: "a", code: "KeyA", metaKey: true });
+      fireEvent.keyDown(canvas, { key: "ArrowLeft", code: "ArrowLeft", metaKey: true });
+      const reload = fireEvent.keyDown(canvas, { key: "r", code: "KeyR", metaKey: true });
+      fireEvent.keyUp(canvas, { key: "Meta", code: "MetaLeft" });
+      expect(selectAll).toBe(false);
+      expect(reload).toBe(true);
+      expect(sent()).toEqual(["+Control", "+a", "-a", "-Control", "+Home", "-Home"]);
+    });
+
+    it("lets go of a key whose keyup macOS swallowed while Command was held", async () => {
+      const { canvas, sent } = await setup("MacIntel");
+      fireEvent.keyDown(canvas, { key: "x", code: "KeyX" });
+      fireEvent.keyDown(canvas, { key: "Meta", code: "MetaLeft", metaKey: true });
+      fireEvent.keyUp(canvas, { key: "Meta", code: "MetaLeft" });
+      expect(sent()).toEqual(["+x", "-x"]);
+    });
+
+    it("turns Command+click into Control+click and counts double clicks", async () => {
+      const { canvas, sent } = await setup("MacIntel");
+      fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, metaKey: true });
+      fireEvent.pointerUp(canvas, { clientX: 10, clientY: 10, metaKey: true });
+      expect(sent()).toEqual(["+Control", "downx1", "upx1", "-Control"]);
+      fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10 });
+      fireEvent.pointerUp(canvas, { clientX: 10, clientY: 10 });
+      fireEvent.pointerDown(canvas, { clientX: 11, clientY: 10 });
+      fireEvent.pointerUp(canvas, { clientX: 11, clientY: 10 });
+      expect(sent().slice(4)).toEqual(["downx2", "upx2", "downx3", "upx3"]);
+    });
+
+    it("leaves Windows and Linux keys as they were", async () => {
+      const { canvas, sent } = await setup("Win32");
+      fireEvent.keyDown(canvas, { key: "Control", code: "ControlLeft", ctrlKey: true });
+      fireEvent.keyDown(canvas, { key: "a", code: "KeyA", ctrlKey: true });
+      fireEvent.keyUp(canvas, { key: "a", code: "KeyA", ctrlKey: true });
+      fireEvent.keyUp(canvas, { key: "Control", code: "ControlLeft" });
+      fireEvent.keyDown(canvas, { key: "Meta", code: "MetaLeft", metaKey: true });
+      fireEvent.keyUp(canvas, { key: "Meta", code: "MetaLeft" });
+      expect(sent()).toEqual(["+Control", "+a", "-a", "-Control", "+Meta", "-Meta"]);
+    });
+  });
+
   it("notifies onWebAuthnRequest and stays silent when webauthnNotice={false}", async () => {
     const seen: string[] = [];
     render(

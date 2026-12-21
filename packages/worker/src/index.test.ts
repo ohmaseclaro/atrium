@@ -248,6 +248,116 @@ describe.skipIf(!existsSync(chromium.executablePath()))("frame pacing", () => {
   }, 60_000);
 });
 
+// Chromium edits with the host platform's key bindings; the remote browser is Linux.
+describe.skipIf(!existsSync(chromium.executablePath()) || process.platform !== "linux")(
+  "keys a Mac viewer sends on the Linux browser",
+  () => {
+    it("edit like Command shortcuts, and double and triple clicks select", async () => {
+      const secret = "mac-secret";
+      const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
+      const srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+      let report: (s: string) => void = () => undefined;
+      const html =
+        `<textarea id="t" style="position:absolute;left:10px;top:10px;width:400px;height:100px;font:16px monospace"></textarea>` +
+        `<script>setInterval(()=>{const t=document.getElementById("t");` +
+        `navigator.sendBeacon("/s",JSON.stringify([t.value,t.selectionStart,t.selectionEnd]))},50)</script>`;
+      let last = "";
+      const site = createServer((req, res) => {
+        if (req.url === "/s") {
+          let body = "";
+          req.on("data", (c: Buffer) => (body += c.toString()));
+          req.on("end", () => {
+            last = body;
+            report(body);
+            res.end();
+          });
+          return;
+        }
+        res.setHeader("content-type", "text/html").end(html);
+      });
+      await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+      const state = async (want: unknown): Promise<void> => {
+        const target = JSON.stringify(want);
+        const deadline = Date.now() + 5000;
+        while (last !== target && Date.now() < deadline) {
+          await new Promise<void>((r) => (report = () => r()));
+        }
+        expect(last).toBe(target);
+      };
+      try {
+        const base = `http://127.0.0.1:${srv.port}`;
+        await fetch(`${base}/internal/session/m1/bootstrap`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({
+            initialUrl: `http://127.0.0.1:${(site.address() as AddressInfo).port}/`,
+          }),
+        });
+        await fetch(`${base}/internal/session/m1/control`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({ holder: "human" }),
+        });
+        const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("m1")}`, {
+          headers: auth,
+        });
+        await new Promise((r) => ws.once("message", r));
+        const send = (m: unknown) => ws.send(JSON.stringify(m));
+        const key = (type: string, k: string) =>
+          send({ t: "input", kind: "key", payload: { type, key: k, code: "" } });
+        const tap = (k: string, mods: string[] = []) => {
+          for (const m of mods) key("down", m);
+          key("down", k);
+          key("up", k);
+          for (const m of [...mods].reverse()) key("up", m);
+        };
+        const click = (x: number, count: number) => {
+          send({
+            t: "input",
+            kind: "mouse",
+            payload: { type: "down", x, y: 20, button: 0, clickCount: count },
+          });
+          send({
+            t: "input",
+            kind: "mouse",
+            payload: { type: "up", x, y: 20, button: 0, clickCount: count },
+          });
+        };
+
+        click(100, 1);
+        send({ t: "ime", text: "hello brave world", isComposing: false });
+        await state(["hello brave world", 17, 17]);
+        tap("ArrowLeft", ["Control"]);
+        await state(["hello brave world", 12, 12]);
+        tap("Home");
+        await state(["hello brave world", 0, 0]);
+        tap("End");
+        tap("Home", ["Shift"]);
+        tap("Backspace");
+        await state(["", 0, 0]);
+        send({ t: "ime", text: "one two", isComposing: false });
+        tap("Backspace", ["Control"]);
+        await state(["one ", 4, 4]);
+        tap("a", ["Control"]);
+        await state(["one ", 0, 4]);
+
+        send({ t: "ime", text: "alpha beta gamma", isComposing: false });
+        await state(["alpha beta gamma", 16, 16]);
+        // 16px monospace, about 9.6px a character: "beta" (6..10) is near x 75.
+        click(75, 1);
+        click(75, 2);
+        await state(["alpha beta gamma", 6, 10]);
+        click(75, 3);
+        await state(["alpha beta gamma", 0, 16]);
+        ws.close();
+      } finally {
+        await srv.close();
+        site.close();
+      }
+    }, 60_000);
+  },
+);
+
 describe.skipIf(!existsSync(chromium.executablePath()))("multi-tab session teardown", () => {
   it("ends a session that opened a second tab without an unhandled rejection", async () => {
     const rejections: unknown[] = [];

@@ -10,6 +10,13 @@ import {
 } from "react";
 import type { ClientMessage, ControlHolder } from "@atriumjs/protocol";
 import { parseServerMessage } from "@atriumjs/protocol";
+import {
+  createClickCounter,
+  isMacOnlyModifier,
+  isMacPlatform,
+  macChord,
+  type KeyStep,
+} from "./keys.js";
 
 export type RemoteBrowserChromeOptions =
   | "none"
@@ -690,6 +697,8 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         return { x: nx * viewport.w, y: ny * viewport.h };
       };
 
+      const countClick = createClickCounter();
+      let clickCount = 1;
       const sendMouseAt = (
         type: string,
         clientX: number,
@@ -699,10 +708,17 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         if (ws.readyState !== WebSocket.OPEN) return;
         const mapped = clientToViewport(clientX, clientY);
         if (!mapped) return;
+        if (type === "down") clickCount = countClick(Date.now(), mapped.x, mapped.y, button);
         sendWs(ws, {
           t: "input",
           kind: "mouse",
-          payload: { type, x: mapped.x, y: mapped.y, button },
+          payload: {
+            type,
+            x: mapped.x,
+            y: mapped.y,
+            button,
+            ...(type === "move" ? {} : { clickCount }),
+          },
         });
       };
       const sendMouse = (type: string, ev: PointerEvent): void =>
@@ -743,6 +759,22 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         if (!kbd) return;
         kbd.value = KBD_FILLER;
         kbd.setSelectionRange(1, 1);
+      };
+
+      const mac = isMacPlatform();
+      /** Command+click goes out as Control+click: a new tab on Linux Chromium. */
+      let cmdClick = false;
+      /** Keys sent down and not yet up, released when the viewer can no longer see their keyup. */
+      const remoteDown = new Map<string, KeyStep>();
+      const sendKey = (step: KeyStep): void => {
+        const id = step.code || step.key;
+        if (step.type === "down") remoteDown.set(id, step);
+        else remoteDown.delete(id);
+        sendWs(ws, { t: "input", kind: "key", payload: step });
+      };
+      const releaseRemoteKeys = (): void => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        for (const step of [...remoteDown.values()]) sendKey({ ...step, type: "up" });
       };
 
       const pressKey = (key: string): void => {
@@ -791,6 +823,10 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           }
           return;
         }
+        if (mac && ev.metaKey && !ev.ctrlKey && !cmdClick) {
+          cmdClick = true;
+          sendKey({ type: "down", key: "Control", code: "ControlLeft" });
+        }
         sendMouse("down", ev);
       };
       const onPointerUp = (ev: PointerEvent): void => {
@@ -804,6 +840,10 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           if (touch?.id === ev.pointerId) touch = null;
         } else {
           sendMouse("up", ev);
+          if (cmdClick) {
+            cmdClick = false;
+            sendKey({ type: "up", key: "Control", code: "ControlLeft" });
+          }
         }
         try {
           canvas.releasePointerCapture(ev.pointerId);
@@ -974,13 +1014,22 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           copyToDevice(isCopyChord(ev) ? "copy" : "cut");
           return;
         }
+        if (mac) {
+          if (isMacOnlyModifier(ev.key)) {
+            ev.preventDefault();
+            return;
+          }
+          const chord = macChord(ev);
+          if (chord === "native") return;
+          if (chord) {
+            ev.preventDefault();
+            for (const step of chord) sendKey(step);
+            return;
+          }
+        }
         ev.preventDefault();
         if (ev.target === kbd) kbdDown.add(ev.key);
-        sendWs(ws, {
-          t: "input",
-          kind: "key",
-          payload: { type: "down", key: ev.key, code: ev.code },
-        });
+        sendKey({ type: "down", key: ev.key, code: ev.code });
       };
       const onKeyUp = (ev: KeyboardEvent): void => {
         if (ws.readyState !== WebSocket.OPEN) return;
@@ -997,16 +1046,21 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
           ev.preventDefault();
           return;
         }
+        if (mac && isMacOnlyModifier(ev.key)) {
+          ev.preventDefault();
+          // macOS sends no keyup for keys let go while Command was held.
+          if (ev.key !== "Alt") releaseRemoteKeys();
+          return;
+        }
+        if (!remoteDown.has(ev.code || ev.key)) return;
         ev.preventDefault();
-        sendWs(ws, {
-          t: "input",
-          kind: "key",
-          payload: { type: "up", key: ev.key, code: ev.code },
-        });
+        sendKey({ type: "up", key: ev.key, code: ev.code });
       };
 
       const releaseAllModifiers = (): void => {
         if (ws.readyState !== WebSocket.OPEN) return;
+        releaseRemoteKeys();
+        if (cmdClick) cmdClick = false;
         for (const code of [
           "MetaLeft",
           "MetaRight",
