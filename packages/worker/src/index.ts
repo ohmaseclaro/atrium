@@ -110,7 +110,9 @@ type LiveSession = {
   activeTabId: string;
   cdp: CDPSession;
   control: ControlState;
-  screencast: { quality: number; everyNthFrame: number };
+  /** Index into `SCREENCAST_LEVELS`. */
+  screencast: { level: number };
+  flow: FrameFlow;
   frameSeq: number;
   tabBroadcastTimer?: ReturnType<typeof setTimeout>;
   screencastFrameListener?: (payload: ScreencastFramePayload) => Promise<void>;
@@ -127,6 +129,44 @@ type LiveSession = {
   /** Set by `watch_editables`; JSON of the last `editables` sent, to skip repeats. */
   editables?: { last: string; timer?: ReturnType<typeof setTimeout> };
 };
+
+/** Frame size while the page moves; a sharp still follows once it stops (see `scheduleSettle`). */
+const SCREENCAST_LEVELS = [
+  { scale: 1, quality: 70 },
+  { scale: 0.75, quality: 60 },
+  { scale: 0.5, quality: 50 },
+];
+const MAX_FRAMES_IN_FLIGHT = 5;
+
+/**
+ * Frames the viewer has not acknowledged yet. Old viewers never send `frame_ack`, so flow control
+ * only starts with the first one.
+ */
+type FrameFlow = {
+  acks: boolean;
+  inFlight: Map<number, number>;
+  /** Screencast frame whose CDP ack waits for the viewer, which pauses Chromium's capture. */
+  held?: number;
+  holds: number;
+  minAckMs: number;
+  queueMs: number;
+  lastLevelChange: number;
+  /** Something reached the viewer that the next sharp still should replace. */
+  stale: boolean;
+  settleTimer?: ReturnType<typeof setTimeout>;
+};
+
+function newFrameFlow(): FrameFlow {
+  return {
+    acks: false,
+    inFlight: new Map(),
+    holds: 0,
+    minAckMs: Infinity,
+    queueMs: 0,
+    lastLevelChange: 0,
+    stale: false,
+  };
+}
 
 const sessions = new Map<string, LiveSession>();
 /** Sessions whose browser is still launching; a second dial waits instead of launching another. */
@@ -510,6 +550,9 @@ function scheduleEditables(live: LiveSession): void {
 }
 
 async function stopScreencastPipeline(live: LiveSession): Promise<void> {
+  live.flow.held = undefined;
+  if (live.flow.settleTimer) clearTimeout(live.flow.settleTimer);
+  live.flow.settleTimer = undefined;
   await live.cdp.send("Page.stopScreencast").catch(() => undefined);
   if (live.screencastFrameListener) {
     live.cdp.off("Page.screencastFrame", live.screencastFrameListener);
@@ -517,61 +560,117 @@ async function stopScreencastPipeline(live: LiveSession): Promise<void> {
   }
 }
 
+function sendFrame(live: LiveSession, w: WebSocket, base64: string): void {
+  live.frameSeq += 1;
+  sendJson(live.sink, { t: "frame", seq: live.frameSeq, ts: Date.now(), mime: "image/jpeg" });
+  w.send(Buffer.from(base64, "base64"));
+  if (live.flow.acks) live.flow.inFlight.set(live.frameSeq, Date.now());
+}
+
+async function applyScreencast(live: LiveSession): Promise<void> {
+  const vp = live.page.viewportSize() ?? { width: 1280, height: 800 };
+  const { scale, quality } = SCREENCAST_LEVELS[live.screencast.level];
+  await live.cdp.send("Page.stopScreencast").catch(() => undefined);
+  live.flow.held = undefined;
+  await live.cdp.send("Page.startScreencast", {
+    format: "jpeg",
+    quality,
+    maxWidth: Math.round(Math.min(vp.width * live.deviceScaleFactor, 2560) * scale),
+    maxHeight: Math.round(Math.min(vp.height * live.deviceScaleFactor, 2560) * scale),
+    everyNthFrame: 1,
+  });
+}
+
+/** Once the page stops changing, replace a reduced or possibly stale frame with a sharp one. */
+function scheduleSettle(live: LiveSession): void {
+  const flow = live.flow;
+  if (flow.settleTimer) clearTimeout(flow.settleTimer);
+  flow.settleTimer = setTimeout(() => {
+    flow.settleTimer = undefined;
+    if (sessions.get(live.sessionId) !== live || !flow.stale || flow.held != null) return;
+    const cdp = live.cdp;
+    void cdp
+      .send("Page.captureScreenshot", { format: "jpeg", quality: 85 })
+      .then(({ data }) => {
+        const w = live.sink.ws;
+        if (live.cdp !== cdp || !w || w.readyState !== WebSocket.OPEN) return;
+        flow.stale = false;
+        sendFrame(live, w, data);
+      })
+      .catch(() => undefined);
+  }, 300);
+}
+
+/** Moves between frame sizes on the queueing delay the viewer's acks show, not on round-trip time. */
+function onFrameAck(live: LiveSession, seq: number): void {
+  const flow = live.flow;
+  flow.acks = true;
+  const sentAt = flow.inFlight.get(seq);
+  for (const s of flow.inFlight.keys()) if (s <= seq) flow.inFlight.delete(s);
+  if (sentAt != null) {
+    const ms = Date.now() - sentAt;
+    flow.minAckMs = Math.min(flow.minAckMs, ms);
+    flow.queueMs = flow.queueMs * 0.7 + (ms - flow.minAckMs) * 0.3;
+    const now = Date.now();
+    const level = live.screencast.level;
+    const next =
+      flow.queueMs > 120 && now - flow.lastLevelChange > 1000
+        ? Math.min(SCREENCAST_LEVELS.length - 1, level + 1)
+        : flow.queueMs < 25 && now - flow.lastLevelChange > 4000
+          ? Math.max(0, level - 1)
+          : level;
+    if (next !== level) {
+      live.screencast.level = next;
+      flow.lastLevelChange = now;
+      flow.queueMs = 0;
+      enqueueInput(live, () => applyScreencast(live));
+    }
+  }
+  if (flow.held != null && flow.inFlight.size < MAX_FRAMES_IN_FLIGHT) {
+    const id = flow.held;
+    flow.held = undefined;
+    void live.cdp.send("Page.screencastFrameAck", { sessionId: id }).catch(() => undefined);
+    scheduleSettle(live);
+  }
+}
+
 async function startScreencastPipeline(live: LiveSession): Promise<void> {
   const sink = live.sink;
-  const now = () => Date.now();
+  await applyScreencast(live);
 
-  const applyScreencast = async (): Promise<void> => {
-    const vp = live.page.viewportSize() ?? { width: 1280, height: 800 };
-    await live.cdp.send("Page.stopScreencast").catch(() => undefined);
-    await live.cdp.send("Page.startScreencast", {
-      format: "jpeg",
-      quality: live.screencast.quality,
-      maxWidth: Math.min(vp.width * live.deviceScaleFactor, 2560),
-      maxHeight: Math.min(vp.height * live.deviceScaleFactor, 2560),
-      everyNthFrame: live.screencast.everyNthFrame,
-    });
-  };
-
-  await applyScreencast();
-
-  let lastTune = 0;
   const onFrame = async (payload: ScreencastFramePayload): Promise<void> => {
+    const ack = () =>
+      live.cdp
+        .send("Page.screencastFrameAck", { sessionId: payload.sessionId })
+        .catch(() => undefined);
     const w = sink.ws;
-    if (!w || w.readyState !== WebSocket.OPEN) {
-      await live.cdp.send("Page.screencastFrameAck", { sessionId: payload.sessionId });
+    // A viewer that does not ack (older @atriumjs/react) only gets frames its socket can take.
+    if (!w || w.readyState !== WebSocket.OPEN || w.bufferedAmount > 4_000_000) {
+      await ack();
       return;
     }
-    if (w.bufferedAmount > 4_000_000) {
-      await live.cdp.send("Page.screencastFrameAck", { sessionId: payload.sessionId });
-      const t = Date.now();
-      if (t - lastTune > 1500) {
-        lastTune = t;
-        live.screencast.quality = Math.max(35, live.screencast.quality - 5);
-        live.screencast.everyNthFrame = Math.min(4, live.screencast.everyNthFrame + 1);
-        await applyScreencast();
-      }
-      return;
-    }
-    if (w.bufferedAmount < 400_000) {
-      const t = Date.now();
-      if (t - lastTune > 2000 && live.screencast.quality < 70) {
-        lastTune = t;
-        live.screencast.quality = Math.min(70, live.screencast.quality + 3);
-        live.screencast.everyNthFrame = Math.max(1, live.screencast.everyNthFrame - 1);
-        await applyScreencast();
-      }
-    }
-    live.frameSeq += 1;
-    sendJson(sink, {
-      t: "frame",
-      seq: live.frameSeq,
-      ts: now(),
-      mime: "image/jpeg",
-    });
-    w.send(Buffer.from(payload.data, "base64"));
+    sendFrame(live, w, payload.data);
     scheduleEditables(live);
-    await live.cdp.send("Page.screencastFrameAck", { sessionId: payload.sessionId });
+    const flow = live.flow;
+    if (flow.acks) {
+      if (live.screencast.level > 0) flow.stale = true;
+      scheduleSettle(live);
+    }
+    if (flow.acks && flow.inFlight.size >= MAX_FRAMES_IN_FLIGHT) {
+      const hold = (flow.holds += 1);
+      flow.held = payload.sessionId;
+      flow.stale = true;
+      // Acks lost with a dropped viewer must not freeze the stream.
+      setTimeout(() => {
+        if (live.flow !== flow || flow.held == null || flow.holds !== hold) return;
+        flow.inFlight.clear();
+        flow.held = undefined;
+        void ack();
+        scheduleSettle(live);
+      }, 2000);
+      return;
+    }
+    await ack();
   };
   live.screencastFrameListener = onFrame;
   live.cdp.on("Page.screencastFrame", onFrame);
@@ -1127,7 +1226,7 @@ async function replaceLiveSessionStorage(
   registerFirstTab(live, page, firstId);
   live.cdp = cdp;
   live.frameSeq = 0;
-  live.screencast = { quality: 70, everyNthFrame: 1 };
+  live.screencast = { level: 0 };
   wireContextNewTabListener(live);
   await wireWebAuthnGate(live);
   await wireSelectPicker(live);
@@ -1260,6 +1359,8 @@ function wireDialSocket(
     }
   }
   sink.ws = ws;
+  if (live.flow.settleTimer) clearTimeout(live.flow.settleTimer);
+  live.flow = newFrameFlow();
 
   ws.on("message", async (raw) => {
     const liveNow = sessions.get(sessionId);
@@ -1269,6 +1370,10 @@ function wireDialSocket(
       const msg = parseClientMessage(JSON.parse(data));
       if (msg.t === "ping") {
         sendJson(liveNow.sink, { t: "pong" });
+        return;
+      }
+      if (msg.t === "frame_ack") {
+        onFrameAck(liveNow, msg.seq);
         return;
       }
       if (
@@ -1370,6 +1475,7 @@ async function attachSessionPipeline(
       sessionId,
       control: existing.control,
       viewport: { w: vp.width, h: vp.height },
+      frameAcks: true,
     });
     void broadcastTabsState(existing);
     // Frames sent while no viewer was attached were dropped, and a still page sends no new ones.
@@ -1385,7 +1491,7 @@ async function attachSessionPipeline(
   let context: BrowserContext | undefined;
   let page: Page | undefined;
   let cdp: CDPSession | undefined;
-  const screencast = { quality: 70, everyNthFrame: 1 };
+  const screencast = { level: 0 };
   let started!: () => void;
   startingSessions.set(sessionId, new Promise((resolve) => (started = resolve)));
 
@@ -1443,6 +1549,7 @@ async function attachSessionPipeline(
       cdp,
       control: initialControl,
       screencast,
+      flow: newFrameFlow(),
       frameSeq: 0,
       clientCertificates: decodedCerts,
       urlAllowlist: pending?.urlAllowlist,
@@ -1462,6 +1569,7 @@ async function attachSessionPipeline(
       sessionId,
       control: live.control,
       viewport: { w: vp.width, h: vp.height },
+      frameAcks: true,
     });
     void broadcastTabsState(live);
 

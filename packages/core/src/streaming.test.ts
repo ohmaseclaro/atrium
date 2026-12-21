@@ -19,7 +19,7 @@ describe("viewerStreamMatch", () => {
 });
 
 describe("ws viewer relay idle tracking", () => {
-  it("counts viewer input as activity but not keepalive pings", async () => {
+  it("counts viewer input as activity but not keepalive pings or frame acks", async () => {
     const clock = { now: 0 };
     const store = new MemorySessionStore({ janitorIntervalMs: 0, now: () => clock.now });
     const rec = store.createSession({ tenantId: "t", userId: "u" });
@@ -63,8 +63,12 @@ describe("ws viewer relay idle tracking", () => {
       await until(() => received.length === 1);
       expect(store.getById(rec.sessionId)?.lastActivityAt).toBe(1_000);
 
-      viewer.send(JSON.stringify({ t: "key", key: "a" }));
+      viewer.send(JSON.stringify({ t: "frame_ack", seq: 1 }));
       await until(() => received.length === 2);
+      expect(store.getById(rec.sessionId)?.lastActivityAt).toBe(1_000);
+
+      viewer.send(JSON.stringify({ t: "key", key: "a" }));
+      await until(() => received.length === 3);
       expect(store.getById(rec.sessionId)?.lastActivityAt).toBe(5_000);
       viewer.close();
     } finally {

@@ -758,6 +758,61 @@ describe("RemoteBrowser", () => {
     );
   });
 
+  it("acks drawn frames to a worker that paces on acks, skipping ones that arrive mid-decode", async () => {
+    const decodes: (() => void)[] = [];
+    vi.stubGlobal(
+      "createImageBitmap",
+      () =>
+        new Promise((resolve) =>
+          decodes.push(() => resolve({ width: 4, height: 3, close: () => undefined })),
+        ),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: () => undefined,
+    } as never);
+    render(
+      <RemoteBrowser
+        sessionId="sid"
+        viewerToken="tok"
+        wsUrl="ws://127.0.0.1:1/atrium/sessions/sid/stream"
+      />,
+    );
+    await waitFor(() => expect(FakeWebSocket.last).not.toBeNull());
+    const ws = FakeWebSocket.last!;
+    const frame = (seq: number) => {
+      ws.emitMessage({ t: "frame", seq, ts: 0, mime: "image/jpeg" });
+      ws.dispatch("message", new MessageEvent("message", { data: new ArrayBuffer(8) }));
+    };
+    const acks = () =>
+      ws.sent
+        .map((m) => JSON.parse(m) as { t: string; seq?: number })
+        .filter((m) => m.t === "frame_ack");
+
+    act(() => frame(1));
+    await act(async () => decodes.shift()!());
+    expect(acks()).toEqual([]);
+
+    act(() =>
+      ws.emitMessage({
+        t: "hello",
+        sessionId: "sid",
+        control: { holder: "agent", since: 1 },
+        viewport: { w: 4, h: 3 },
+        frameAcks: true,
+      }),
+    );
+    act(() => {
+      frame(2);
+      frame(3);
+      frame(4);
+    });
+    await act(async () => decodes.shift()!());
+    await act(async () => decodes.shift()!());
+    expect(acks().map((m) => m.seq)).toEqual([3, 2, 4]);
+    expect(decodes).toHaveLength(0);
+    vi.restoreAllMocks();
+  });
+
   it("notifies onWebAuthnRequest and stays silent when webauthnNotice={false}", async () => {
     const seen: string[] = [];
     render(

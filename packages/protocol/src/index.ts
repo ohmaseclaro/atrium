@@ -26,6 +26,8 @@ export const serverMessageSchema = z.discriminatedUnion("t", [
     sessionId: z.string(),
     control: controlStateSchema,
     viewport: z.object({ w: z.number(), h: z.number() }),
+    /** The worker paces frames on `frame_ack`; viewers only send acks when this is set. */
+    frameAcks: z.boolean().optional(),
   }),
   z.object({
     t: z.literal("frame"),
@@ -132,6 +134,8 @@ export const clientMessageSchema = z.union([
   z.object({ t: z.literal("request_control") }),
   z.object({ t: z.literal("release_control") }),
   z.object({ t: z.literal("ping") }),
+  /** The viewer drew (or skipped) frame `seq`; the worker keeps few frames in flight once it sees one. */
+  z.object({ t: z.literal("frame_ack"), seq: z.number() }),
   z.object({ t: z.literal("tab_activate"), tabId: z.string() }),
   z.object({ t: z.literal("tab_close"), tabId: z.string() }),
   z.object({

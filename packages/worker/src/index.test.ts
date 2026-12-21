@@ -187,6 +187,67 @@ describe.skipIf(!existsSync(chromium.executablePath()))("viewer reattach", () =>
   }, 60_000);
 });
 
+describe.skipIf(!existsSync(chromium.executablePath()))("frame pacing", () => {
+  it("keeps few frames in flight for a viewer that acks, and settles on a sharp still", async () => {
+    const secret = "pace-secret";
+    const auth = { authorization: `Bearer ${secret}` };
+    const srv = await startWorkerServer({ port: 0, sharedSecret: secret, headless: true });
+    const html =
+      `<body style="margin:0"><div id="d" style="height:100vh;font:40px sans-serif"></div><script>` +
+      `const end=Date.now()+2500;(function f(){d.textContent=Math.random();` +
+      `d.style.background="hsl("+Date.now()%360+",60%,60%)";if(Date.now()<end)requestAnimationFrame(f)})()` +
+      `</script>`;
+    const frames: { seq: number; at: number }[] = [];
+    let hello: Record<string, unknown> | undefined;
+    let seq = 0;
+    try {
+      await fetch(`http://127.0.0.1:${srv.port}/internal/session/f1/bootstrap`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ initialUrl: `data:text/html,${encodeURIComponent(html)}` }),
+      });
+      const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${internalPath("f1")}`, {
+        headers: auth,
+      });
+      ws.on("message", (d, isBinary) => {
+        if (isBinary) frames.push({ seq, at: Date.now() });
+        else {
+          const m = JSON.parse(d.toString()) as Record<string, unknown>;
+          if (m.t === "hello") hello = m;
+          if (m.t === "frame") seq = m.seq as number;
+        }
+      });
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      while (frames.length < 2) await wait(20);
+      expect(hello?.frameAcks).toBe(true);
+
+      const ackLatest = () =>
+        ws.send(JSON.stringify({ t: "frame_ack", seq: frames[frames.length - 1]!.seq }));
+      ackLatest();
+      await wait(300);
+      ackLatest();
+      await wait(50);
+      const afterAck = frames.length;
+      await wait(800);
+      // Unacked: at most 5 more while the page keeps changing.
+      expect(frames.length - afterAck).toBeLessThanOrEqual(5);
+
+      ackLatest();
+      const resumed = frames.length;
+      await wait(300);
+      expect(frames.length).toBeGreaterThan(resumed);
+
+      // The page stops at 2.5 s; the held frame may be older than what it shows now.
+      const beforeStill = frames.length;
+      await wait(3000);
+      expect(frames.length).toBeGreaterThan(beforeStill);
+      ws.close();
+    } finally {
+      await srv.close();
+    }
+  }, 60_000);
+});
+
 describe.skipIf(!existsSync(chromium.executablePath()))("multi-tab session teardown", () => {
   it("ends a session that opened a second tab without an unhandled rejection", async () => {
     const rejections: unknown[] = [];

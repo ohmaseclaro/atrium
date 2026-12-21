@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     name: "@atriumjs/react",
     environment: "jsdom",
-    include: ["src/**/*.test.tsx"],
+    include: ["src/**/*.test.{ts,tsx}"],
     globals: true,
   },
 });

@@ -214,7 +214,7 @@ Client connects with `?token=<viewerToken>`. The token is short-lived (5 min def
 
 ```ts
 type ServerMessage =
-  | { t: "hello"; sessionId: string; control: ControlState; viewport: { w: number; h: number } }
+  | { t: "hello"; sessionId: string; control: ControlState; viewport: { w: number; h: number }; frameAcks?: boolean }
   | { t: "frame"; seq: number; ts: number /* ms */; mime: "image/jpeg" } // followed by binary payload
   | { t: "control"; holder: "agent" | "human" | "idle"; reason?: string }
   | { t: "navigate"; url: string } // page-level navigation
@@ -231,6 +231,8 @@ type ServerMessage =
 ```
 
 Frames use a **two-frame pattern**: the JSON header arrives, the next binary message is its payload. This keeps JSON parsing cheap and avoids base64.
+
+When `hello.frameAcks` is set, the viewer answers every frame it draws or skips with `frame_ack`. From the first ack on, the worker keeps at most 3 frames in flight by holding Chromium's screencast ack, so a slow link gets fewer, fresher frames instead of a queue (§9.2).
 
 **Client → server messages**
 
@@ -678,12 +680,13 @@ This is encoded as a Lua script run against Redis to avoid races between API nod
 
 ### 9.2 Per-session frame-rate adaptation
 
-Server tracks `ws.bufferedAmount` and downstream RTT. If buffered bytes exceed threshold for 1s:
+The worker's own `ws.bufferedAmount` only sees its socket to the API relay, which is local and fast, so it cannot tell a slow viewer link. The viewer's `frame_ack`s can: the time from send to ack, minus the lowest seen (the round trip), is the queueing delay.
 
-- Reduce `everyNthFrame` (e.g., 1 → 2 → 3).
-- Reduce `quality` (70 → 55 → 40).
+- Above 120 ms, frames shrink one step: 1× q70 → 0.75× q60 → 0.5× q50.
+- Below 25 ms for 4 s, they grow back one step.
+- 300 ms after the page stops changing, a q85 full-size still replaces a reduced or held-back frame, so text is sharp at rest.
 
-Recovery raises both back over 5s. This is the same pattern WebRTC uses for ABR but vastly simpler since we control both ends and the codec is JPEG.
+Viewers that never ack (older `@atriumjs/react`, SSE, polling) keep the plain path: frames are dropped while the worker socket holds more than 4 MB.
 
 ### 9.3 Eviction policy
 

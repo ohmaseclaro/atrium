@@ -387,8 +387,9 @@ export function handleNodeViewerUpgrade(
               }
               return;
             }
-            // Viewer input is activity for the idle TTL; the 20s keepalive ping is not.
-            if ((parsed as { t?: unknown } | null)?.t !== "ping") ctx.store.touch(match.sessionId);
+            // Viewer input is activity for the idle TTL; keepalive pings and frame acks are not.
+            const t = (parsed as { t?: unknown } | null)?.t;
+            if (t !== "ping" && t !== "frame_ack") ctx.store.touch(match.sessionId);
           } catch {
             // Non-JSON text — let it through; the worker's parser will reject it cleanly.
           }

@@ -314,6 +314,70 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
       let lastHeard = Date.now();
+      let frameAcks = false;
+      let frameSeq: number | undefined;
+      /** Only the newest frame waits while one decodes; older ones are skipped. */
+      let decoding = false;
+      let waiting: { data: ArrayBuffer; seq?: number } | null = null;
+      const ackFrame = (seq: number | undefined): void => {
+        if (frameAcks && seq != null && ws.readyState === WebSocket.OPEN) {
+          sendWs(ws, { t: "frame_ack", seq });
+        }
+      };
+      const drawFrame = (data: ArrayBuffer, seq: number | undefined): void => {
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext("2d");
+        if (!canvas || !ctx) {
+          ackFrame(seq);
+          return;
+        }
+        decoding = true;
+        const blob = new Blob([data], { type: "image/jpeg" });
+        const decoded: Promise<{ img: CanvasImageSource; w: number; h: number; done: () => void }> =
+          typeof createImageBitmap === "function"
+            ? createImageBitmap(blob).then((b) => ({
+                img: b,
+                w: b.width,
+                h: b.height,
+                done: () => b.close(),
+              }))
+            : new Promise((resolve, reject) => {
+                const img = new Image();
+                const objectUrl = URL.createObjectURL(blob);
+                img.onload = () =>
+                  resolve({
+                    img,
+                    w: img.naturalWidth,
+                    h: img.naturalHeight,
+                    done: () => URL.revokeObjectURL(objectUrl),
+                  });
+                img.onerror = (err) => {
+                  URL.revokeObjectURL(objectUrl);
+                  reject(err);
+                };
+                img.src = objectUrl;
+              });
+        void decoded
+          .then(({ img, w, h, done }) => {
+            try {
+              if (canvas.width !== w || canvas.height !== h) {
+                canvas.width = w;
+                canvas.height = h;
+              }
+              ctx.drawImage(img, 0, 0);
+            } finally {
+              done();
+            }
+          })
+          .catch((err) => onErrorRef.current?.(err))
+          .finally(() => {
+            ackFrame(seq);
+            decoding = false;
+            const next = waiting;
+            waiting = null;
+            if (next) drawFrame(next.data, next.seq);
+          });
+      };
 
       const retryLater = (): void => {
         if (pingTimerRef.current) {
@@ -343,7 +407,11 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
         if (typeof ev.data === "string") {
           try {
             const msg = parseServerMessage(JSON.parse(ev.data));
+            if (msg.t === "frame") {
+              frameSeq = msg.seq;
+            }
             if (msg.t === "hello") {
+              frameAcks = msg.frameAcks === true;
               reconnectAttemptRef.current = 0;
               setStatusAndNotify("live");
               setViewport({ w: msg.viewport.w, h: msg.viewport.h });
@@ -431,36 +499,15 @@ export const RemoteBrowser = forwardRef<RemoteBrowserHandle, RemoteBrowserProps>
             onErrorRef.current?.(err);
           }
         } else if (ev.data instanceof ArrayBuffer) {
-          const canvas = canvasRef.current;
-          if (!canvas) return;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) return;
           setFirstFrame(true);
-          const blob = new Blob([ev.data], { type: "image/jpeg" });
-          const img = new Image();
-          const objectUrl = URL.createObjectURL(blob);
-          let revoked = false;
-          const revokeOnce = (): void => {
-            if (revoked) return;
-            revoked = true;
-            URL.revokeObjectURL(objectUrl);
-          };
-          img.onload = () => {
-            try {
-              canvas.width = img.naturalWidth;
-              canvas.height = img.naturalHeight;
-              ctx.drawImage(img, 0, 0);
-            } catch (err) {
-              onErrorRef.current?.(err);
-            } finally {
-              revokeOnce();
-            }
-          };
-          img.onerror = (err) => {
-            onErrorRef.current?.(err);
-            revokeOnce();
-          };
-          img.src = objectUrl;
+          const seq = frameSeq;
+          frameSeq = undefined;
+          if (decoding) {
+            if (waiting) ackFrame(waiting.seq);
+            waiting = { data: ev.data, seq };
+            return;
+          }
+          drawFrame(ev.data, seq);
         }
       });
 
